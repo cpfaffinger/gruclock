@@ -22,6 +22,7 @@
 #include <ArduinoJson.h>
 #include <Logger.h>
 #include <Updater.h>
+#include <ESP8266HTTPUpdateServer.h>
 
 #include "boot/RescueMode.h"
 #include "project_version.h"
@@ -61,6 +62,9 @@ static constexpr uint32_t OTA_OFFSET = 0x1000;
 static constexpr uint32_t OTA_MASK = 0xFFFFF000;
 
 static Webserver* rescueWebserver = nullptr;
+// GruClock: same browser update page as in normal mode (firmware + filesystem), so rescue mode
+// can always be left without curl or the API.
+static ESP8266HTTPUpdateServer rescueUpdater;
 
 /**
  * @brief Read boot data from RTC memory
@@ -172,6 +176,12 @@ auto RescueMode::isActive() -> bool { return _active; }
 auto RescueMode::run() -> void {
     _active = true;
 
+    // GruClock: reset the crash counters as soon as rescue mode is reached. Otherwise a firmware
+    // upload via /update (which just restarts) would land in rescue mode again, because only
+    // /api/v1/rescue/reboot and /reset cleared the persistent counter. A real boot loop still
+    // brings the device back here after BOOT_LOOP_THRESHOLD failed boots.
+    markBootStable();
+
     DisplayManager::begin();
 
     WiFi.mode(WIFI_AP);
@@ -187,6 +197,8 @@ auto RescueMode::run() -> void {
     rescueWebserver->begin();
 
     registerRescueApi();
+
+    rescueUpdater.setup(&rescueWebserver->raw(), "/update");
 
     Logger::info("Rescue mode ready", "RescueMode");
 }

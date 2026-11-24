@@ -29,7 +29,7 @@
 // LCD configuration defaults for hellocubic lite
 static constexpr int16_t LCD_W = 240;
 static constexpr int16_t LCD_H = 240;
-static constexpr uint8_t LCD_ROTATION = 4;
+static constexpr uint8_t LCD_ROTATION = 0;  // GruClock: SmallTV Ultra (4 = HelloCubic mirror)
 static constexpr int8_t LCD_MOSI_GPIO = 13;
 static constexpr int8_t LCD_SCK_GPIO = 14;
 static constexpr int8_t LCD_DC_GPIO = 0;
@@ -60,7 +60,7 @@ class ConfigManager {
     std::string api_token;
     std::string filename;
     SecureStorage secure;
-    uint8_t lcd_rotation = 4;
+    uint8_t lcd_rotation = 0;  // GruClock: SmallTV Ultra
     std::string ntp_server;
 
     const char* getNtpServer() const { return ntp_server.c_str(); }

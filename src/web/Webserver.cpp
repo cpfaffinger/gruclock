@@ -273,6 +273,13 @@ void Webserver::registerGenericStaticFallback(  // NOLINT(readability-convert-me
             return;
         }
 
+        // GruClock: block path traversal. LittleFS resolves "..", so "/web/../config.json"
+        // would otherwise serve files outside /web (e.g. the stock Wi-Fi password).
+        if (uri.indexOf("..") >= 0 || uri.indexOf("/.") >= 0 || uri.indexOf('\\') >= 0) {
+            _server.send(HTTP_CODE_NOT_FOUND, "text/plain", "Not found");
+            return;
+        }
+
         char uriBuf[URI_BUF_SIZE] = {0};
         char fsPath[PATH_BUF_SIZE] = {0};
         char chosenPath[PATH_BUF_SIZE] = {0};

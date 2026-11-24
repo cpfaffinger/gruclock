@@ -602,6 +602,12 @@ void handleGifUpload(Webserver* webserver) {
         return;
     }
 
+    // GruClock: once an upload was rejected, ignore its WRITE/END/ABORTED chunks. Otherwise an
+    // aborted unauthenticated upload reached handleGifUploadAborted() and deleted /gif/<name>.
+    if (uploadError && upload.status != UPLOAD_FILE_START) {
+        return;
+    }
+
     String filename = upload.filename;
     filename.replace("\\", "/");
     filename = filename.substring(filename.lastIndexOf('/') + 1);

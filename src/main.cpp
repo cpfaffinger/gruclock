@@ -44,6 +44,10 @@ const char* AP_SSID = "GeekMagic";
 const char* AP_PASSWORD = "$str0ngPa$$w0rd";
 WiFiManager* wifiManager = nullptr;
 ESP8266HTTPUpdateServer httpUpdater;
+// GruClock: always-on update page at the same URL as the stock firmware (/update),
+// with firmware + filesystem upload, so the device can always be reflashed over Wi-Fi
+// (including back to the original GeekMagic firmware).
+ESP8266HTTPUpdateServer permanentUpdater;
 static constexpr const char* KV_SALT_STR = "GeekMagicOpenFirmwareIsAwesome";
 static size_t initial_free_heap = 0;
 static constexpr size_t FREE_BUF_SIZE = 32;
@@ -166,12 +170,16 @@ void setup() {
 
     registerApiEndpoints(webserver);
 
+    permanentUpdater.setup(&webserver->raw(), "/update");
+    Logger::info("Permanent OTA page enabled at /update", "Global");
+
     if (!littleFsReadyForStatic) {
         httpUpdater.setup(&webserver->raw(), "/legacyupdate");
         Logger::warn("Enabled legacy OTA route because LittleFS is unavailable or empty", "Global");
     } else {
         webserver->serveStaticC("/", "/web/index.html", "text/html");
-        webserver->serveStaticC("/config.json", "/config.json", "application/json");
+        // GruClock: /config.json is NOT served anymore. The web UI never reads it, and after an OTA
+        // from the stock firmware that file still holds the stock Wi-Fi password in clear text.
         webserver->registerGenericStaticFallback("/web", true);
     }
 
