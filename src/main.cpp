@@ -104,6 +104,8 @@ void setup() {
     delay(BOOT_DELAY_MS);
     Serial.println("");
     Logger::info(("GeekMagic Open Firmware " + String(PROJECT_VER_STR)).c_str());
+    // GruClock: why did the device (re)start? (power on, software restart, watchdog, exception ...)
+    Logger::info((String("Reset reason: ") + EspClass::getResetReason()).c_str());
 
     constexpr int TOTAL_STEPS = 5;
     int step = 0;

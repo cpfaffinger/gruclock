@@ -165,7 +165,9 @@ auto finish() -> bool {
         LittleFS.begin();
         // GruClock: the new image brings its own /config.json. Write the settings that are in RAM back,
         // so a filesystem update never loses the countdown, colors, pages, NTP or time zone settings.
-        if (configManager.loadAttempted) {
+        // Only for GruClock filesystems: the original GeekMagic image has its own /config.json (with its
+        // Wi-Fi credentials) that must not be replaced when going back to stock.
+        if (configManager.loadAttempted && LittleFS.exists("/web/clock.html")) {
             if (configManager.save()) {
                 Logger::info("Settings kept: /config.json rewritten after filesystem update", TAG);
             } else {
@@ -197,9 +199,9 @@ input[type=submit]{margin-top:.8em;padding:.5em 1.2em}</style></head><body>
 <h2>GruClock Update</h2><p>Laufende Version: <b>%VERSION%</b></p>
 <p>Akzeptiert werden nur GruClock-Firmware, die originale SmallTV-Ultra-Firmware und Dateisystem-Abbilder mit
 passendem Layout. Andere Dateien werden abgelehnt, bevor etwas aktiviert wird.</p>
-<form method="POST" enctype="multipart/form-data"><b>Firmware</b> (.bin)<br>
+<form method="POST" enctype="multipart/form-data" onsubmit="try{localStorage.setItem('gruUploadActive',Date.now())}catch(e){}"><b>Firmware</b> (.bin)<br>
 <input type="file" accept=".bin" name="firmware"><br><input type="submit" value="Firmware aktualisieren"></form>
-<form method="POST" enctype="multipart/form-data"><b>Dateisystem</b> (littlefs .bin)<br>
+<form method="POST" enctype="multipart/form-data" onsubmit="try{localStorage.setItem('gruUploadActive',Date.now())}catch(e){}"><b>Dateisystem</b> (littlefs .bin)<br>
 <input type="file" accept=".bin" name="filesystem"><br><input type="submit" value="Dateisystem aktualisieren"></form>
 <p>W&auml;hrend des Updates das Ger&auml;t nicht vom Strom trennen.</p></body></html>)HTML";
 

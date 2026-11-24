@@ -24,6 +24,7 @@ function otaUploadHandler() {
         this.uploadType === "firmware" ? "/api/v1/ota/fw" : "/api/v1/ota/fs";
 
       this.uploading = true;
+      gruMarkUpload(true);
       this.uploadMessage = "";
       this.progress = 0;
       this.etaText = "";
@@ -54,6 +55,7 @@ function otaUploadHandler() {
 
       this.xhr.onload = async () => {
         this.uploading = false;
+        gruMarkUpload(false);
         try {
           if (this.xhr.status >= 200 && this.xhr.status < 300) {
             const data = JSON.parse(this.xhr.responseText || "{}");
@@ -72,12 +74,14 @@ function otaUploadHandler() {
 
       this.xhr.onerror = () => {
         this.uploading = false;
+        gruMarkUpload(false);
         this.uploadMessage = "Upload error";
         this.xhr = null;
       };
 
       this.xhr.onabort = () => {
         this.uploading = false;
+        gruMarkUpload(false);
         this.uploadMessage = "Upload canceled";
         this.xhr = null;
       };

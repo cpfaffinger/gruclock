@@ -82,7 +82,7 @@ function logsHandler() {
       this.fetchLogs();
       // GruClock: live view of the RAM log (last 40 lines)
       this.timer = setInterval(() => {
-        if (this.autoRefresh && !this.loading) this.fetchLogs();
+        if (this.autoRefresh && !this.loading && gruPollingAllowed()) this.fetchLogs();
       }, 3000);
     },
   };

@@ -108,6 +108,7 @@ class ConfigManager {
     uint16_t page_durations[PAGE_COUNT] = {DEFAULT_PAGE_SECONDS, DEFAULT_PAGE_SECONDS, DEFAULT_PAGE_SECONDS};
     bool clock_show_seconds = true;
     bool clock_blink_colon = false;
+    bool clock_seconds_bar = true;  // bar around the screen edge while the seconds are hidden
     PageStyle page_styles[PAGE_COUNT];
     uint16_t color_rotate_seconds = 60;
     uint8_t pages_mask = ALL_PAGES_MASK;

@@ -31,6 +31,7 @@ function clockHandler() {
       page_durations: [10, 10, 10],
       clock_show_seconds: true,
       clock_blink_colon: false,
+      clock_seconds_bar: true,
       color_rotate_seconds: 60,
       colors: [
         { mode: 0, color: "#FFFFFF" },
@@ -56,7 +57,7 @@ function clockHandler() {
     async init() {
       await this.load();
       await this.refreshState();
-      this.timer = setInterval(() => this.refreshState(), 1000);
+      this.pollLoop();
     },
 
     async load() {
@@ -105,6 +106,7 @@ function clockHandler() {
         page_durations: this.cfg.page_durations.map((v) => parseInt(v, 10)),
         clock_show_seconds: !!this.cfg.clock_show_seconds,
         clock_blink_colon: !!this.cfg.clock_blink_colon,
+        clock_seconds_bar: !!this.cfg.clock_seconds_bar,
         color_rotate_seconds: parseInt(this.cfg.color_rotate_seconds, 10),
         colors: this.cfg.colors.map((c) => ({ mode: parseInt(c.mode, 10), color: c.color.toUpperCase() })),
         pages,
@@ -148,14 +150,33 @@ function clockHandler() {
       }
     },
 
+    // one request at a time; slower after failures; paused while hidden or while an upload runs
+    pollFails: 0,
+    inFlight: false,
+
+    async pollLoop() {
+      if (gruPollingAllowed()) {
+        const ok = await this.refreshState();
+        this.pollFails = ok ? 0 : Math.min(this.pollFails + 1, 6);
+      }
+      const delay = this.pollFails ? 1000 * 2 ** this.pollFails : 1000;
+      this.timer = setTimeout(() => this.pollLoop(), delay);
+    },
+
     async refreshState() {
+      if (this.inFlight) return true;
+      this.inFlight = true;
       try {
         const res = await apiFetch("/api/v1/clock/state");
         if (res.ok) {
           this.state = await res.json();
+          return true;
         }
+        return false;
       } catch (e) {
-        // device busy / rebooting
+        return false; // device busy / rebooting
+      } finally {
+        this.inFlight = false;
       }
     },
 

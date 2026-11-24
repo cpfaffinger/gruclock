@@ -49,7 +49,7 @@ function setHeaderTitle(title) {
 
 document.addEventListener("DOMContentLoaded", () => {
   if (document.getElementById("header-placeholder")) {
-    includeHTML("header-placeholder", "./header.html", () => {
+    includeHTML("header-placeholder", "./header.html?v=3", () => {
       let pageTitle =
         document.title && document.title.trim()
           ? document.title.trim()
@@ -58,6 +58,31 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
   if (document.getElementById("footer-placeholder")) {
-    includeHTML("footer-placeholder", "./footer.html");
+    includeHTML("footer-placeholder", "./footer.html?v=3");
   }
 });
+
+// GruClock: background polling (mirror, live state) must not load the device during an upload.
+// An upload started in any tab sets "gruUploadActive" (timestamp); polling pauses for up to 3 minutes,
+// and also while the tab is hidden.
+const GRU_UPLOAD_PAUSE_MS = 180000;
+
+function gruMarkUpload(active) {
+  try {
+    if (active) localStorage.setItem("gruUploadActive", String(Date.now()));
+    else localStorage.removeItem("gruUploadActive");
+  } catch (e) {
+    // storage unavailable: polling just keeps running
+  }
+}
+
+function gruPollingAllowed() {
+  if (document.hidden) return false;
+  try {
+    const t = parseInt(localStorage.getItem("gruUploadActive") || "0", 10);
+    if (t && Date.now() - t < GRU_UPLOAD_PAUSE_MS) return false;
+  } catch (e) {
+    // ignore
+  }
+  return true;
+}

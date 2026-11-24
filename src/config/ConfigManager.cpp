@@ -83,6 +83,9 @@ static auto loadClockSettings(JsonDocument& doc, ConfigManager& cfg) -> void {
     if (doc["clock_blink_colon"].is<bool>()) {
         cfg.clock_blink_colon = doc["clock_blink_colon"];
     }
+    if (doc["clock_seconds_bar"].is<bool>()) {
+        cfg.clock_seconds_bar = doc["clock_seconds_bar"];
+    }
     if (doc["color_rotate_seconds"].is<int>()) {
         const int seconds = doc["color_rotate_seconds"];
         if (seconds >= colormath::MIN_ROTATE_SECONDS && seconds <= colormath::MAX_ROTATE_SECONDS) {
@@ -398,6 +401,7 @@ auto ConfigManager::save() -> bool {
     }
     doc["clock_show_seconds"] = clock_show_seconds;
     doc["clock_blink_colon"] = clock_blink_colon;
+    doc["clock_seconds_bar"] = clock_seconds_bar;
     doc["color_rotate_seconds"] = color_rotate_seconds;
     JsonArray colors = doc["colors"].to<JsonArray>();
     for (const auto& style : page_styles) {

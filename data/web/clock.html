@@ -4,15 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Uhr &amp; Neue Lage</title>
-    <link rel="stylesheet" href="./css/pico.min.css" />
-    <link rel="stylesheet" href="./css/style.css" />
-    <script src="./js/alpinejs.min.js" defer></script>
-    <script src="./js/utils.js"></script>
-    <script src="./js/themeSwitcher.js"></script>
-    <script src="./js/font5x7.js"></script>
-    <script src="./js/mirror.js"></script>
-    <script src="./js/clockHandler.js"></script>
-    <script src="./js/main.js"></script>
+    <link rel="stylesheet" href="./css/pico.min.css?v=3" />
+    <link rel="stylesheet" href="./css/style.css?v=3" />
+    <script src="./js/alpinejs.min.js?v=3" defer></script>
+    <script src="./js/utils.js?v=3"></script>
+    <script src="./js/themeSwitcher.js?v=3"></script>
+    <script src="./js/font5x7.js?v=3"></script>
+    <script src="./js/mirror.js?v=3"></script>
+    <script src="./js/clockHandler.js?v=3"></script>
+    <script src="./js/main.js?v=3"></script>
   </head>
   <body>
     <main class="container">
@@ -97,20 +97,31 @@
           <h3>Uhrzeit-Seite</h3>
           <label><input type="checkbox" x-model="cfg.clock_show_seconds" /> Sekunden anzeigen</label>
           <label><input type="checkbox" x-model="cfg.clock_blink_colon" /> Doppelpunkt blinkt</label>
+          <label><input type="checkbox" x-model="cfg.clock_seconds_bar" :disabled="cfg.clock_show_seconds" />
+            Sekundenleiste am Rand (läuft in einer Minute einmal rundherum)
+            <small x-show="cfg.clock_show_seconds">– nur wenn die Sekunden ausgeblendet sind</small></label>
 
           <h3>Farben</h3>
           <template x-for="(c, i) in cfg.colors" :key="i">
-            <div class="grid">
-              <label><strong x-text="pageLabels[i]"></strong>
+            <div class="grid gru-color-row">
+              <label><strong x-text="['Uhrzeit', 'Datum', 'Neue Lage'][i]"></strong>
                 <select x-model.number="c.mode">
-                  <template x-for="m in colorModes" :key="m.value">
-                    <option :value="m.value" x-text="m.label" :selected="m.value === c.mode"></option>
-                  </template>
+                  <option value="0">Feste Farbe</option>
+                  <option value="1">Verlauf über die Sekunden (0–59)</option>
+                  <option value="2">Rotierend</option>
                 </select>
               </label>
-              <label x-show="c.mode === 0">Farbe
-                <input type="color" x-model="c.color" />
-              </label>
+              <div x-show="c.mode === 0">
+                <span>Farbe</span>
+                <div class="gru-color-pick">
+                  <input type="color" x-model="c.color" aria-label="Farbe wählen" />
+                  <input type="text" maxlength="7" x-model="c.color" aria-label="Farbe als #RRGGBB" />
+                </div>
+              </div>
+              <div x-show="c.mode !== 0">
+                <span>Farbverlauf</span>
+                <div class="gru-rainbow"></div>
+              </div>
             </div>
           </template>
           <label>Rotation: eine volle Farbrunde in (Sekunden, 2–3600)

@@ -85,7 +85,7 @@ function mirrorHandler() {
     },
 
     async tick() {
-      if (!this.paused) {
+      if (!this.paused && gruPollingAllowed()) {
         try {
           const res = await apiFetch("/api/v1/display/frame");
           if (res.ok) {
@@ -99,7 +99,9 @@ function mirrorHandler() {
           this.ok = false;
         }
       }
-      const delay = this.frame && this.frame.party ? 300 : 1000;
+      // back off while the device does not answer (e.g. during an update) instead of piling up requests
+      this.fails = this.ok ? 0 : Math.min((this.fails || 0) + 1, 6);
+      const delay = !this.ok ? 1000 * 2 ** this.fails : this.frame && this.frame.party ? 300 : 1000;
       this.timer = setTimeout(() => this.tick(), delay);
     },
   };

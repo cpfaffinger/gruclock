@@ -112,6 +112,7 @@ void fillClockConfig(JsonDocument& doc) {
     }
     doc["clock_show_seconds"] = configManager.clock_show_seconds;
     doc["clock_blink_colon"] = configManager.clock_blink_colon;
+    doc["clock_seconds_bar"] = configManager.clock_seconds_bar;
     doc["color_rotate_seconds"] = configManager.color_rotate_seconds;
     JsonArray colors = doc["colors"].to<JsonArray>();
     for (const auto& style : configManager.page_styles) {
@@ -154,6 +155,7 @@ void handleClockConfigSet(Webserver* ws) {
     memcpy(durations, configManager.page_durations, sizeof durations);
     bool showSeconds = configManager.clock_show_seconds;
     bool blinkColon = configManager.clock_blink_colon;
+    bool secondsBar = configManager.clock_seconds_bar;
     uint16_t rotateSeconds = configManager.color_rotate_seconds;
     PageStyle styles[PAGE_COUNT];
     memcpy(styles, configManager.page_styles, sizeof styles);
@@ -264,6 +266,13 @@ void handleClockConfigSet(Webserver* ws) {
         }
         blinkColon = in["clock_blink_colon"];
     }
+    if (!in["clock_seconds_bar"].isNull()) {
+        if (!in["clock_seconds_bar"].is<bool>()) {
+            sendError(ws, HTTP_BAD_REQUEST, "clock_seconds_bar: true or false");
+            return;
+        }
+        secondsBar = in["clock_seconds_bar"];
+    }
     if (!in["color_rotate_seconds"].isNull()) {
         const int v = in["color_rotate_seconds"] | -1;
         if (!in["color_rotate_seconds"].is<int>() || v < colormath::MIN_ROTATE_SECONDS ||
@@ -306,6 +315,7 @@ void handleClockConfigSet(Webserver* ws) {
     memcpy(configManager.page_durations, durations, sizeof durations);
     configManager.clock_show_seconds = showSeconds;
     configManager.clock_blink_colon = blinkColon;
+    configManager.clock_seconds_bar = secondsBar;
     configManager.color_rotate_seconds = rotateSeconds;
     memcpy(configManager.page_styles, styles, sizeof styles);
 
@@ -348,6 +358,7 @@ void handleClockState(Webserver* ws) {
     doc["free_heap"] = ESP.getFreeHeap();  // NOLINT(readability-static-accessed-through-instance)
     doc["max_free_block"] = ESP.getMaxFreeBlockSize();  // NOLINT(readability-static-accessed-through-instance)
     doc["uptime_s"] = millis() / 1000;
+    doc["reset_reason"] = EspClass::getResetReason();
 
     JsonObject cd = doc["countdown"].to<JsonObject>();
     cd["configured"] = st.configured;

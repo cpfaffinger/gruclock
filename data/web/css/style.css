@@ -229,3 +229,35 @@ details.dropdown ul li a:hover {
   width: 18px;
   height: 18px;
 }
+
+/* GruClock: color controls (visible swatch also for white in the light theme) */
+.gru-color-row span {
+  display: block;
+  margin-bottom: 0.4rem;
+}
+.gru-color-pick {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.gru-color-pick input[type="color"] {
+  width: 3.4rem;
+  min-width: 3.4rem;
+  height: 2.8rem;
+  padding: 3px;
+  margin: 0;
+  border: 2px solid #8891a0;
+  border-radius: 8px;
+  background: repeating-conic-gradient(#ccc 0% 25%, #fff 0% 50%) 50% / 10px 10px;
+}
+.gru-color-pick input[type="text"] {
+  margin: 0;
+  font-family: monospace;
+  text-transform: uppercase;
+}
+.gru-rainbow {
+  height: 2.8rem;
+  border-radius: 8px;
+  border: 2px solid #8891a0;
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}

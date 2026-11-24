@@ -19,6 +19,7 @@
 #include <Logger.h>
 
 #include "clock/ColorMath.h"
+#include "clock/PerimeterBar.h"
 #include "display/DisplayManager.h"
 #include "config/ConfigManager.h"
 #include "wireless/WiFiManager.h"
@@ -129,6 +130,13 @@ uint16_t s_partyHue = 0;
 uint16_t s_tiles[PARTY_TILES] = {};
 PartyText s_partyTexts[2];
 
+// seconds bar around the screen edge (clock page, seconds hidden)
+constexpr int16_t BAR_THICKNESS = 4;
+int32_t s_barDrawn = 0;          // drawn length along the path (pixels)
+uint16_t s_barColor = 0;
+time_t s_barEpoch = -1;          // second of the last update
+unsigned long s_barSecStartMs = 0;
+
 auto gfx() -> Arduino_GFX* { return DisplayManager::getGfx(); }
 
 void resetCaches() {
@@ -147,6 +155,7 @@ void resetCaches() {
     for (auto& t : s_partyTexts) {
         t = PartyText();
     }
+    s_barDrawn = 0;
     s_dateLayout = 0;
     // s_clockLayout is kept: after clearAll() the screen is already black, a second clear is not needed
     s_lastSecond = -1;
@@ -346,6 +355,43 @@ auto computeState(time_t now) -> CountdownState {
     const int64_t today = timemath::daysFromCivil(lt.tm_year + TM_YEAR_BASE, lt.tm_mon + 1, lt.tm_mday);
     st.countdown = timemath::computeCountdown(static_cast<int64_t>(now), s_targetEpoch, today, s_targetDay);
     return st;
+}
+
+void fillBarRange(int32_t from, int32_t to, uint16_t color) {
+    perimeterbar::Rect rects[perimeterbar::MAX_RECTS];
+    const size_t n = perimeterbar::segmentRects(SCREEN, BAR_THICKNESS, from, to, rects);
+    for (size_t i = 0; i < n; ++i) {
+        gfx()->fillRect(rects[i].x, rects[i].y, rects[i].w, rects[i].h, color);
+    }
+}
+
+// Grows the bar smoothly (every tick) so that one lap around the screen takes exactly one minute.
+void updateSecondsBar(time_t now, unsigned long nowMs) {
+    if (now != s_barEpoch) {
+        s_barEpoch = now;
+        s_barSecStartMs = nowMs;
+    }
+    struct tm lt {};
+    localtime_r(&now, &lt);
+    unsigned long sub = nowMs - s_barSecStartMs;
+    if (sub > 999) {
+        sub = 999;
+    }
+    const int32_t target =
+        perimeterbar::lengthForMillis(SCREEN, static_cast<int32_t>(lt.tm_sec * 1000 + static_cast<int32_t>(sub)));
+    const uint16_t color = pageColor(ClockPage::Clock, lt.tm_sec, now);
+    if (target < s_barDrawn) {  // new minute: start a new lap
+        fillBarRange(0, s_barDrawn, BG);
+        s_barDrawn = 0;
+    }
+    if (color != s_barColor && s_barDrawn > 0) {
+        fillBarRange(0, s_barDrawn, color);  // dynamic colors: recolor what is already there
+    }
+    s_barColor = color;
+    if (target > s_barDrawn) {
+        fillBarRange(s_barDrawn, target, color);
+        s_barDrawn = target;
+    }
 }
 
 // ---- screens ----
@@ -640,6 +686,16 @@ void ClockPages::frameJson(String& out) {
                 out += ']';
             }
         }
+        if (s_barDrawn > 0) {
+            perimeterbar::Rect rects[perimeterbar::MAX_RECTS];
+            const size_t n = perimeterbar::segmentRects(SCREEN, BAR_THICKNESS, 0, s_barDrawn, rects);
+            for (size_t i = 0; i < n; ++i) {
+                sep();
+                out += F("[\"r\",");
+                appendNums(out, {rects[i].x, rects[i].y, rects[i].w, rects[i].h, 0, s_barColor});
+                out += ']';
+            }
+        }
         for (const auto& d : s_digits) {
             if (d.last >= -1 && d.w > 0) {
                 sep();
@@ -766,6 +822,9 @@ void ClockPages::loop() {
         return;
     }
     s_partyShown = false;
+    if (s_page == ClockPage::Clock && !configManager.clock_show_seconds && configManager.clock_seconds_bar) {
+        updateSecondsBar(now, nowMs);
+    }
     if (now == s_lastSecond) {
         return;
     }
