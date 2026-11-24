@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Uhr &amp; Neue Lage</title>
+    <link rel="stylesheet" href="./css/pico.min.css" />
+    <link rel="stylesheet" href="./css/style.css" />
+    <script src="./js/alpinejs.min.js" defer></script>
+    <script src="./js/utils.js"></script>
+    <script src="./js/themeSwitcher.js"></script>
+    <script src="./js/font5x7.js"></script>
+    <script src="./js/mirror.js"></script>
+    <script src="./js/clockHandler.js"></script>
+    <script src="./js/main.js"></script>
+  </head>
+  <body>
+    <main class="container">
+      <header id="header-placeholder"></header>
+
+      <a href="./index.html">← Zurück</a>
+
+      <section x-data="mirrorHandler()" x-init="init()">
+        <article>
+          <header><strong>Display-Spiegel</strong> <small x-show="!ok">(keine Verbindung)</small></header>
+          <canvas x-ref="canvas" width="240" height="240"
+            style="width: 240px; max-width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 6px; background: #000"></canvas>
+          <p><small>Zeigt das, was die Uhr gerade gezeichnet hat (Aktualisierung jede Sekunde).</small></p>
+          <label><input type="checkbox" x-model="paused" /> Spiegel anhalten</label>
+        </article>
+      </section>
+
+      <section x-data="clockHandler()" x-init="init()">
+        <article>
+          <header><strong>Jetzt auf dem Display</strong></header>
+          <template x-if="state">
+            <div>
+              <p>
+                <span x-text="state.time_valid ? state.local_time : 'Uhrzeit noch nicht synchronisiert'"></span>
+                <small x-show="state.time_valid" x-text="' (' + state.tz_name + (state.dst ? ', Sommerzeit' : '') + ')'"></small>
+                <br />Seite: <strong x-text="pageName(state.page)"></strong>
+              </p>
+              <template x-if="state.countdown.configured">
+                <div>
+                  <p x-show="state.countdown.reached"><strong>🎉 Neue Lage ist da!</strong></p>
+                  <table x-show="!state.countdown.reached">
+                    <tbody>
+                      <tr><td>Tage</td><td x-text="fmt(state.countdown.days)"></td></tr>
+                      <tr><td>Arbeitstage</td><td x-text="fmt(state.countdown.workdays)"></td></tr>
+                      <tr><td>Stunden</td><td x-text="fmt(state.countdown.hours)"></td></tr>
+                      <tr><td>Minuten</td><td x-text="fmt(state.countdown.minutes)"></td></tr>
+                      <tr><td>HH:MM:SS</td><td x-text="state.countdown.hms"></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+            </div>
+          </template>
+          <div style="display: flex; gap: 0.5em; flex-wrap: wrap">
+            <button type="button" class="secondary" @click="showPage(0)">Uhrzeit zeigen</button>
+            <button type="button" class="secondary" @click="showPage(1)">Datum zeigen</button>
+            <button type="button" class="secondary" @click="showPage(2)">Neue Lage zeigen</button>
+          </div>
+        </article>
+
+        <form @submit.prevent="save()">
+          <h3>Neue Lage (Countdown)</h3>
+          <label>Titel
+            <input type="text" maxlength="24" x-model="cfg.countdown_title" />
+          </label>
+          <label>Zieldatum und -uhrzeit (lokale Zeit)
+            <input type="datetime-local" x-model="cfg.countdown_target" />
+          </label>
+          <button type="button" class="secondary outline" @click="clearTarget()">Zieldatum entfernen</button>
+          <p><small>
+            Tage, Stunden und Minuten sind volle Einheiten bis zum Zielzeitpunkt. Arbeitstage zählen Montag bis
+            Freitag ab morgen bis einschließlich Zieltag (ohne Feiertage). Ist das Ziel erreicht, zeigt die Seite
+            eine Party-Animation (beim Erreichen 10 Minuten lang automatisch).
+          </small></p>
+
+          <h3>Seiten und Anzeigedauer</h3>
+          <div class="grid">
+            <div>
+              <label><input type="checkbox" x-model="pageClock" /> Uhrzeit</label>
+              <label>Sekunden <input type="number" min="3" max="3600" x-model="cfg.page_durations[0]" /></label>
+            </div>
+            <div>
+              <label><input type="checkbox" x-model="pageDate" /> Datum</label>
+              <label>Sekunden <input type="number" min="3" max="3600" x-model="cfg.page_durations[1]" /></label>
+            </div>
+            <div>
+              <label><input type="checkbox" x-model="pageCountdown" /> Neue Lage</label>
+              <label>Sekunden <input type="number" min="3" max="3600" x-model="cfg.page_durations[2]" /></label>
+            </div>
+          </div>
+
+          <h3>Uhrzeit-Seite</h3>
+          <label><input type="checkbox" x-model="cfg.clock_show_seconds" /> Sekunden anzeigen</label>
+          <label><input type="checkbox" x-model="cfg.clock_blink_colon" /> Doppelpunkt blinkt</label>
+
+          <h3>Farben</h3>
+          <template x-for="(c, i) in cfg.colors" :key="i">
+            <div class="grid">
+              <label><strong x-text="pageLabels[i]"></strong>
+                <select x-model.number="c.mode">
+                  <template x-for="m in colorModes" :key="m.value">
+                    <option :value="m.value" x-text="m.label" :selected="m.value === c.mode"></option>
+                  </template>
+                </select>
+              </label>
+              <label x-show="c.mode === 0">Farbe
+                <input type="color" x-model="c.color" />
+              </label>
+            </div>
+          </template>
+          <label>Rotation: eine volle Farbrunde in (Sekunden, 2–3600)
+            <input type="number" min="2" max="3600" x-model="cfg.color_rotate_seconds" />
+          </label>
+          <p><small>
+            „Verlauf über die Sekunden“: die Farbe läuft in jeder Minute einmal durch den Farbkreis (0 s rot … 59 s violett).
+            „Rotierend“: die Farbe dreht sich laufend weiter, einmal pro eingestellter Zeit. Die Party-Animation behält ihre eigenen Farben.
+          </small></p>
+
+          <h3>Zeit</h3>
+          <label>Zeitzone
+            <select x-model="tzChoice" @change="onTzChange()">
+              <template x-for="t in timezones" :key="t.name">
+                <option :value="t.name" x-text="t.name" :selected="t.name === tzChoice"></option>
+              </template>
+              <option value="custom">Benutzerdefiniert (POSIX)</option>
+            </select>
+          </label>
+          <label x-show="tzChoice === 'custom'">POSIX-TZ-String
+            <input type="text" maxlength="63" x-model="cfg.timezone" />
+          </label>
+          <label>NTP-Server 1
+            <input type="text" maxlength="63" x-model="cfg.ntp_server" />
+          </label>
+          <label>NTP-Server 2 (optional)
+            <input type="text" maxlength="63" x-model="cfg.ntp_server2" />
+          </label>
+
+          <button type="submit" :disabled="saving">Speichern</button>
+          <p x-text="statusMsg"></p>
+        </form>
+      </section>
+
+      <footer id="footer-placeholder"></footer>
+    </main>
+  </body>
+</html>

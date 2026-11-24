@@ -24,6 +24,11 @@
 
 void setCorsHeaders(Webserver* webserver);
 void registerApiEndpoints(Webserver* webserver);
+
+// GruClock
+auto requireBearerToken(Webserver* webserver) -> bool;  // 401 + false if protection is on and token is wrong
+auto bearerTokenMatches(Webserver* webserver) -> bool;  // token header matches (ignores the on/off switch)
+void registerGruClockApi(Webserver* webserver);
 void handleOtaUpload(Webserver* webserver, int mode);
 void handleOtaFinished(Webserver* webserver);
 void handleReboot(Webserver* webserver);

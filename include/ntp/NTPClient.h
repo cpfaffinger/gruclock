@@ -22,25 +22,29 @@
 
 #include <Arduino.h>
 
+/**
+ * GruClock: SNTP runs in the background (lwIP, re-sync every hour) with the configured POSIX time zone,
+ * so nothing blocks the main loop anymore. Status is tracked via the settimeofday callback.
+ */
 class NTPClient {
    public:
     NTPClient();
     void begin(uint32_t syncIntervalSeconds = 6 * 3600, uint8_t maxRetries = 3);
     void loop();
+    // (Re)applies time zone + NTP servers from the configuration and restarts SNTP.
+    void applyConfig();
+    // Restarts SNTP and waits up to a few seconds for a fresh sync.
     bool syncNow();
 
     bool lastSyncOk() const;
     time_t lastSyncTime() const;
     String lastStatus() const;
+    static bool timeValid();
 
    private:
     uint32_t _syncIntervalSeconds = 6 * 3600;
     uint8_t _maxRetries = 3;
-    time_t _lastSync = 0;
-    bool _lastOk = false;
-    String _lastStatus = "never synced";
-    unsigned long _nextSyncAttemptMs = 0;
-    void performSync();
+    bool _wasConnected = false;
 };
 
 #endif  // NTP_CLIENT_H

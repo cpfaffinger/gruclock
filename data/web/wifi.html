@@ -12,6 +12,7 @@
     <script src="./js/gifUploadHandler.js"></script>
     <script src="./js/otaUploadHandler.js"></script>
     <script src="./js/wifiHandler.js"></script>
+    <script src="./js/wifiListHandler.js"></script>
     <script src="./js/rebootHandler.js"></script>
     <script src="./js/main.js"></script>
   </head>
@@ -20,6 +21,45 @@
       <header id="header-placeholder"></header>
 
       <a href="./index.html" class="wifi-back-link">← Back to Home</a>
+
+      <section x-data="wifiListHandler()" x-init="init()" class="wifi-section">
+        <h2>Gespeicherte Netzwerke</h2>
+        <p><small>
+          Beim Start und bei Verbindungsverlust werden die Netzwerke von oben nach unten probiert
+          (zuerst die gerade sichtbaren). Passwörter werden nie angezeigt.
+        </small></p>
+        <table>
+          <thead><tr><th>#</th><th>SSID</th><th></th></tr></thead>
+          <tbody>
+            <template x-for="(n, i) in networks" :key="n.ssid">
+              <tr>
+                <td x-text="i + 1"></td>
+                <td>
+                  <strong x-text="n.ssid"></strong>
+                  <small x-show="n.ssid === connectedSsid"> (verbunden)</small>
+                  <small x-show="!n.has_password"> (offen)</small>
+                </td>
+                <td style="white-space: nowrap">
+                  <button type="button" class="secondary outline" @click="move(i, -1)" :disabled="i === 0" aria-label="nach oben">↑</button>
+                  <button type="button" class="secondary outline" @click="move(i, 1)" :disabled="i === networks.length - 1" aria-label="nach unten">↓</button>
+                  <button type="button" class="contrast outline" @click="remove(i)" aria-label="entfernen">✕</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="networks.length === 0"><td colspan="3"><em>Noch keine Netzwerke gespeichert</em></td></tr>
+          </tbody>
+        </table>
+        <form @submit.prevent="add()">
+          <label>SSID <input type="text" maxlength="32" x-model="newSsid" autocomplete="off" /></label>
+          <label>Passwort (leer = offenes Netz)
+            <input id="new-ssid-pw" :type="showPw ? 'text' : 'password'" maxlength="63" x-model="newPassword" autocomplete="new-password" />
+          </label>
+          <label><input type="checkbox" x-model="showPw" /> Passwort anzeigen</label>
+          <button type="submit" class="secondary">Hinzufügen / Passwort ändern</button>
+        </form>
+        <button type="button" @click="save()" :disabled="saving || !dirty">Liste speichern</button>
+        <p x-text="msg"></p>
+      </section>
 
       <section x-data="wifiHandler()" class="wifi-section">
         <h2>WiFi Configuration</h2>
@@ -118,7 +158,7 @@
                       <span class="bars" x-text="net.bars"></span>
                     </td>
                     <td class="action-cell">
-                      <button @click="selectNetwork(net)">Use</button>
+                      <button @click="selectNetwork(net); window.dispatchEvent(new CustomEvent('gru-use-ssid', { detail: net.ssid }))">Use</button>
                     </td>
                   </tr>
                 </template>

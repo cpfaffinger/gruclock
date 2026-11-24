@@ -17,199 +17,132 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+
 #include "ntp/NTPClient.h"
+
 #include <ctime>
+#include <cstring>
 #include <array>
+#include <coredecls.h>
 #include <lwip/apps/sntp.h>
 #include <Logger.h>
 #include <wireless/WiFiManager.h>
 #include "config/ConfigManager.h"
+#include "clock/TimeMath.h"
 
 extern ConfigManager configManager;
 
 static constexpr const char* TAG = "NTPClient";
-
-/**
- * @brief Default NTP server
- */
-static constexpr const char* DEFAULT_NTP_SERVER1 = "pool.ntp.org";
-
-/**
- * @brief miliseconds per second
- */
-static constexpr unsigned long MILLIS_PER_SECOND = 1000UL;
-
-/**
- * @brief Default NTP timeout in milliseconds
- */
-static constexpr unsigned long DEFAULT_NTP_TIMEOUT_MS = 10000UL;
-
-/**
- * @brief Poll delay in milliseconds
- */
-static constexpr unsigned long POLL_DELAY_MS = 200UL;
-
-/**
- * @brief Retry base delay in milliseconds
- */
-static constexpr unsigned long RETRY_BASE_DELAY_MS = 500UL;
-
-/**
- * @brief Reasonable epoch time to 2020/09/13
- */
-static constexpr time_t REASONABLE_EPOCH = 1600000000UL;
-
-/**
- * @brief Status buffer size
- */
+static constexpr size_t SERVER_BUF_SIZE = 64U;
 static constexpr size_t STATUS_BUFFER_SIZE = 64U;
-
-/**
- * @brief Year base for struct tm
- */
+static constexpr unsigned long SYNC_NOW_TIMEOUT_MS = 6000UL;
+static constexpr unsigned long SYNC_NOW_POLL_MS = 100UL;
 static constexpr int TM_YEAR_BASE = 1900;
+
+// SNTP keeps pointers to the server names, so they live in static buffers owned by this module.
+static std::array<char, SERVER_BUF_SIZE> s_server1{};
+static std::array<char, SERVER_BUF_SIZE> s_server2{};
+
+// Written from the settimeofday callback (lwIP context): plain values only, no allocations.
+static volatile time_t s_lastSync = 0;
+static volatile uint32_t s_syncCount = 0;
 
 NTPClient::NTPClient() = default;
 
 /**
- * @brief Initialize the NTP client
- * @param syncIntervalSeconds Sync interval in seconds (default: 6 hours)
- * @param maxRetries Maximum number of retries on failure (default: 3)
- *
- * @return void
+ * @brief Register the sync callback and start SNTP with the configured time zone and servers
  */
 void NTPClient::begin(uint32_t syncIntervalSeconds, uint8_t maxRetries) {
     _syncIntervalSeconds = syncIntervalSeconds;
     _maxRetries = maxRetries;
-    _lastStatus = "not started";
-    _nextSyncAttemptMs = millis();
 
-    Logger::info("NTP client initialized", TAG);
+    settimeofday_cb([](bool fromSntp) {
+        if (fromSntp) {
+            s_lastSync = time(nullptr);
+            s_syncCount = s_syncCount + 1;
+        }
+    });
+
+    applyConfig();
+    _wasConnected = WiFiManager::isConnected();
+    Logger::info("NTP client initialized (background SNTP)", TAG);
 }
 
 /**
- * @brief Main loop to handle periodic NTP sync
- *
- * @return void
+ * @brief Apply time zone and NTP servers from the configuration and (re)start SNTP
+ */
+void NTPClient::applyConfig() {  // NOLINT(readability-convert-member-functions-to-static)
+    sntp_stop();
+
+    const char* srv1 = configManager.ntp_server.empty() ? DEFAULT_NTP_SERVER_1 : configManager.ntp_server.c_str();
+    const char* srv2 = configManager.ntp_server2.c_str();
+    strncpy(s_server1.data(), srv1, s_server1.size() - 1);
+    s_server1.back() = '\0';
+    strncpy(s_server2.data(), srv2, s_server2.size() - 1);
+    s_server2.back() = '\0';
+
+    const char* tzPosix = configManager.tz_posix.empty() ? DEFAULT_TZ_POSIX : configManager.tz_posix.c_str();
+    const bool haveSecond = s_server2[0] != '\0' && strcmp(s_server1.data(), s_server2.data()) != 0;
+
+    configTime(tzPosix, s_server1.data(), haveSecond ? s_server2.data() : nullptr, nullptr);
+
+    Logger::info((String("Time zone ") + tzPosix + ", NTP " + s_server1.data() +
+                  (haveSecond ? String(", ") + s_server2.data() : String("")))
+                     .c_str(),
+                 TAG);
+}
+
+/**
+ * @brief Restart SNTP when the network comes back and no valid time is known yet
  */
 void NTPClient::loop() {
-    if (!WiFiManager::isConnected()) {
-        _lastStatus = "network unavailable";
-        return;
+    const bool connected = WiFiManager::isConnected();
+    if (connected && !_wasConnected && !timeValid()) {
+        applyConfig();
     }
-
-    unsigned long nowMs = millis();
-    if (nowMs >= _nextSyncAttemptMs) {
-        performSync();
-        _nextSyncAttemptMs = nowMs + (_syncIntervalSeconds * MILLIS_PER_SECOND);
-    }
+    _wasConnected = connected;
 }
 
-/**
- * @brief Trigger an immediate NTP sync
- *
- * @return true if sync was successful false otherwise
- */
 auto NTPClient::syncNow() -> bool {
     if (!WiFiManager::isConnected()) {
-        _lastStatus = "network unavailable";
-        _lastOk = false;
-
         Logger::warn("Manual NTP sync requested but network is unavailable", TAG);
-
         return false;
     }
 
-    performSync();
+    const uint32_t before = s_syncCount;
+    applyConfig();
 
-    return _lastOk;
-}
-
-/**
- * @brief Perform the NTP synchronization
- *
- * @return void
- */
-void NTPClient::performSync() {
-    Logger::info("Starting NTP sync...", TAG);
-
-    int attempt = 0;
-    time_t now = 0;
-
-    while (attempt < _maxRetries) {
-        attempt++;
-        const char* srv = configManager.getNtpServer();
-        const char* server1 = (srv != nullptr && srv[0] != '\0') ? srv : DEFAULT_NTP_SERVER1;
-        const char* server2 = (srv != nullptr && srv[0] != '\0') ? DEFAULT_NTP_SERVER1 : nullptr;
-
-        if (server2 != nullptr) {
-            configTime(0, 0, server1, server2);
-        } else {
-            configTime(0, 0, server1);
-        }
-
-        unsigned long start = millis();
-        const unsigned long timeoutMs = DEFAULT_NTP_TIMEOUT_MS;
-
-        while ((millis() - start) < timeoutMs) {
-            now = time(nullptr);
-
-            if (now > REASONABLE_EPOCH) {
-                break;
-            }
-
-            delay(static_cast<unsigned long>(POLL_DELAY_MS));
-        }
-
-        if (now > REASONABLE_EPOCH) {
-            _lastSync = now;
-            _lastOk = true;
-            std::array<char, STATUS_BUFFER_SIZE> buf;
-            struct tm* tm_info = localtime(&now);
-
-            snprintf(buf.data(), buf.size(), "Synced: %04d-%02d-%02d %02d:%02d:%02d", tm_info->tm_year + TM_YEAR_BASE,
-                     tm_info->tm_mon + 1, tm_info->tm_mday, tm_info->tm_hour, tm_info->tm_min, tm_info->tm_sec);
-            _lastStatus = buf.data();
-
-            Logger::info(_lastStatus.c_str(), TAG);
-
-            sntp_stop();
-
-            return;
-        }
-
-        std::array<char, STATUS_BUFFER_SIZE> retryBuf;
-        snprintf(retryBuf.data(), retryBuf.size(), "NTP sync attempt %d failed", attempt);
-        Logger::warn(retryBuf.data(), TAG);
-
-        delay(static_cast<unsigned long>(RETRY_BASE_DELAY_MS) * static_cast<unsigned long>(attempt));
+    const unsigned long start = millis();
+    while (s_syncCount == before && (millis() - start) < SYNC_NOW_TIMEOUT_MS) {
+        delay(SYNC_NOW_POLL_MS);
     }
 
-    _lastOk = false;
-    _lastStatus = "sync failed";
-
-    sntp_stop();
-
-    Logger::error("NTP sync failed after retries", TAG);
+    const bool synced = s_syncCount != before;
+    if (synced) {
+        Logger::info(lastStatus().c_str(), TAG);
+    } else {
+        Logger::warn("Manual NTP sync timed out (SNTP keeps retrying in the background)", TAG);
+    }
+    return synced;
 }
 
-/**
- * @brief Check if the last sync was successful
- *
- * @return true if last sync was successful or false otherwise
- */
-auto NTPClient::lastSyncOk() const -> bool { return _lastOk; }
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+auto NTPClient::lastSyncOk() const -> bool { return s_syncCount > 0; }
 
-/**
- * @brief Get the time of the last successful sync
- *
- * @return time_t of the last sync
- */
-auto NTPClient::lastSyncTime() const -> time_t { return _lastSync; }
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
+auto NTPClient::lastSyncTime() const -> time_t { return s_lastSync; }
 
-/**
- * @brief Get the last sync status message
- *
- * @return String containing the last status
- */
-auto NTPClient::lastStatus() const -> String { return _lastStatus; }
+auto NTPClient::lastStatus() const -> String {  // NOLINT(readability-convert-member-functions-to-static)
+    if (s_syncCount == 0) {
+        return WiFiManager::isConnected() ? "waiting for first sync" : "network unavailable";
+    }
+    std::array<char, STATUS_BUFFER_SIZE> buf{};
+    const time_t last = s_lastSync;
+    struct tm tmInfo {};
+    localtime_r(&last, &tmInfo);
+    snprintf(buf.data(), buf.size(), "Synced: %04d-%02d-%02d %02d:%02d:%02d", tmInfo.tm_year + TM_YEAR_BASE,
+             tmInfo.tm_mon + 1, tmInfo.tm_mday, tmInfo.tm_hour, tmInfo.tm_min, tmInfo.tm_sec);
+    return {buf.data()};
+}
+
+auto NTPClient::timeValid() -> bool { return static_cast<int64_t>(time(nullptr)) > timemath::MIN_VALID_EPOCH; }

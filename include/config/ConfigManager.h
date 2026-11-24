@@ -23,8 +23,40 @@
 #include <ArduinoJson.h>
 #include "config/SecureStorage.h"
 #include <string>
+#include <vector>
 #include <cstdint>
 #include <SPI.h>
+
+// GruClock defaults
+static constexpr const char* DEFAULT_TZ_NAME = "Europe/Vienna";
+static constexpr const char* DEFAULT_TZ_POSIX = "CET-1CEST,M3.5.0,M10.5.0/3";
+static constexpr const char* DEFAULT_NTP_SERVER_1 = "at.pool.ntp.org";
+static constexpr const char* DEFAULT_NTP_SERVER_2 = "pool.ntp.org";
+static constexpr const char* DEFAULT_COUNTDOWN_TITLE = "Neue Lage";
+static constexpr uint16_t DEFAULT_PAGE_SECONDS = 10;
+static constexpr uint16_t MIN_PAGE_SECONDS = 3;
+static constexpr uint16_t MAX_PAGE_SECONDS = 3600;
+static constexpr uint8_t PAGE_COUNT = 3;
+static constexpr uint8_t ALL_PAGES_MASK = 0x07;
+static constexpr size_t MAX_WIFI_NETWORKS = 5;
+static constexpr size_t MAX_SSID_LEN = 32;
+static constexpr size_t MIN_WIFI_PASS_LEN = 8;
+static constexpr size_t MAX_WIFI_PASS_LEN = 63;
+static constexpr size_t MAX_TZ_LEN = 63;
+static constexpr size_t MAX_TZ_NAME_LEN = 40;
+static constexpr size_t MAX_NTP_LEN = 63;
+static constexpr size_t MAX_TITLE_LEN = 24;  // UTF-8 bytes
+static constexpr size_t MAX_TOKEN_LEN = 64;
+
+struct PageStyle {
+    uint8_t mode = 0;          // colormath::ColorMode: 0 fixed, 1 seconds gradient, 2 rotating
+    uint32_t color = 0xFFFFFF; // fixed color 0xRRGGBB
+};
+
+struct WifiCredential {
+    std::string ssid;
+    std::string password;
+};
 
 // LCD configuration defaults for hellocubic lite
 static constexpr int16_t LCD_W = 240;
@@ -61,12 +93,37 @@ class ConfigManager {
     std::string filename;
     SecureStorage secure;
     uint8_t lcd_rotation = 0;  // GruClock: SmallTV Ultra
-    std::string ntp_server;
+    std::string ntp_server = DEFAULT_NTP_SERVER_1;
 
     const char* getNtpServer() const { return ntp_server.c_str(); }
     void setNtpServer(const char* s) {
         if (s) ntp_server = s;
     }
+
+    // GruClock: clock / pages / countdown settings (stored in /config.json)
+    std::string ntp_server2 = DEFAULT_NTP_SERVER_2;
+    std::string tz_name = DEFAULT_TZ_NAME;
+    std::string tz_posix = DEFAULT_TZ_POSIX;
+    uint16_t page_seconds = DEFAULT_PAGE_SECONDS;  // legacy single value, kept for old configs / API clients
+    uint16_t page_durations[PAGE_COUNT] = {DEFAULT_PAGE_SECONDS, DEFAULT_PAGE_SECONDS, DEFAULT_PAGE_SECONDS};
+    bool clock_show_seconds = true;
+    bool clock_blink_colon = false;
+    PageStyle page_styles[PAGE_COUNT];
+    uint16_t color_rotate_seconds = 60;
+    uint8_t pages_mask = ALL_PAGES_MASK;
+    std::string countdown_target;  // local time "YYYY-MM-DDTHH:MM", empty = not set
+    std::string countdown_title = DEFAULT_COUNTDOWN_TITLE;
+    // GruClock: API token protection is optional and OFF by default (enable it in the web UI)
+    bool api_auth_enabled = false;
+    // GruClock: true once load() ran (normal boot). Rescue mode never loads the config, so it must not
+    // write the in-RAM defaults back to /config.json.
+    bool loadAttempted = false;
+
+    // GruClock: Wi-Fi networks in priority order (stored in SecureStorage as "wifi_list")
+    std::vector<WifiCredential> wifiList;
+    bool saveWifiList();
+    // Adds or updates a network; new networks are inserted at the top. Returns false if the list is full.
+    bool upsertWifi(const char* newSsid, const char* newPassword);
 };
 
 #endif  // CONFIG_MANAGER_H

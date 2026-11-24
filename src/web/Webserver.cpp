@@ -185,6 +185,8 @@ void Webserver::serveStaticC(const char* uriC, const char* pathC, const char* co
             }
         } else {
             _server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+            _server.sendHeader("Pragma", "no-cache");
+            _server.sendHeader("Expires", "0");
         }
 
         _server.setContentLength(size);
@@ -224,7 +226,7 @@ void Webserver::registerStaticDir(  // NOLINT(readability-convert-member-functio
         return;
     }
 
-    _server.serveStatic(prefix.c_str(), LittleFS, dirPath.c_str(), "max-age=86400");
+    _server.serveStatic(prefix.c_str(), LittleFS, dirPath.c_str(), "no-cache, no-store, must-revalidate");
 
     String info = String("Registered static dir: ") + prefix + " -> " + dirPath;
     if (!contentType.isEmpty()) {
@@ -304,7 +306,10 @@ void Webserver::registerGenericStaticFallback(  // NOLINT(readability-convert-me
             return;
         }
 
-        _server.sendHeader("Cache-Control", "public, max-age=86400");
+        // GruClock: never cache the web interface (pages change with every filesystem update)
+        _server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        _server.sendHeader("Pragma", "no-cache");
+        _server.sendHeader("Expires", "0");
 
         _server.setContentLength(f.size());
         _server.streamFile(f, guessContentTypeC(fsPath));

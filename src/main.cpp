@@ -21,7 +21,6 @@
 #include <LittleFS.h>
 #include <Arduino_GFX_Library.h>
 #include <SPI.h>
-#include <ESP8266HTTPUpdateServer.h>
 
 #include <Logger.h>
 #include "project_version.h"
@@ -32,6 +31,8 @@
 #include "web/Api.h"
 #include "ntp/NTPClient.h"
 #include "boot/RescueMode.h"
+#include "boot/SafeUpdate.h"
+#include "clock/ClockPages.h"
 #include "dashboard/DashboardManager.h"
 #include <array>
 
@@ -43,11 +44,6 @@ ConfigManager configManager;
 const char* AP_SSID = "GeekMagic";
 const char* AP_PASSWORD = "$str0ngPa$$w0rd";
 WiFiManager* wifiManager = nullptr;
-ESP8266HTTPUpdateServer httpUpdater;
-// GruClock: always-on update page at the same URL as the stock firmware (/update),
-// with firmware + filesystem upload, so the device can always be reflashed over Wi-Fi
-// (including back to the original GeekMagic firmware).
-ESP8266HTTPUpdateServer permanentUpdater;
 static constexpr const char* KV_SALT_STR = "GeekMagicOpenFirmwareIsAwesome";
 static size_t initial_free_heap = 0;
 static constexpr size_t FREE_BUF_SIZE = 32;
@@ -60,6 +56,7 @@ static constexpr int LOADING_BAR_TEXT_Y = 80;
 static constexpr int LOADING_BAR_Y = 110;
 static constexpr int LOADING_DELAY_MS = 1000;
 static constexpr const char* METRICS_ENDPOINT = METRICS_URL;
+static constexpr unsigned long BOOT_STABLE_FALLBACK_MS = 15UL * 60UL * 1000UL;
 
 Webserver* webserver = nullptr;
 NTPClient* ntpClient = nullptr;
@@ -110,6 +107,22 @@ void setup() {
 
     constexpr int TOTAL_STEPS = 5;
     int step = 0;
+    SecureStorage::setSalt(KV_SALT_STR);
+
+    if (configManager.secure.begin()) {
+        Logger::info("SecureStorage initialized successfully", "ConfigManager");
+    }
+
+    // GruClock: boot-loop detection runs BEFORE the filesystem is mounted and the configuration is parsed,
+    // so a crash in either (or anything later) is counted and leads to rescue mode with /update.
+    // Rescue mode does not need the filesystem.
+    if (RescueMode::checkBootLoop()) {
+        RescueMode::run();
+        EspClass::wdtEnable(WDTO_2S);
+
+        return;
+    }
+
     const bool littleFsMounted = LittleFS.begin();
     bool littleFsReadyForStatic = littleFsMounted;
 
@@ -121,21 +134,8 @@ void setup() {
         Logger::warn("LittleFS mounted but empty, static web UI disabled", "Global");
     }
 
-    SecureStorage::setSalt(KV_SALT_STR);
-
-    if (configManager.secure.begin()) {
-        Logger::info("SecureStorage initialized successfully", "ConfigManager");
-    }
-
     if (configManager.load()) {
         Logger::info("Configuration loaded successfully");
-    }
-
-    if (RescueMode::checkBootLoop()) {
-        RescueMode::run();
-        EspClass::wdtEnable(WDTO_2S);
-
-        return;
     }
 
     step += 2;
@@ -151,7 +151,7 @@ void setup() {
     DisplayManager::drawLoadingBar((float)step / TOTAL_STEPS, LOADING_BAR_Y);
     step++;
 
-    wifiManager = new WiFiManager(configManager.getSSID(), configManager.getPassword(), AP_SSID, AP_PASSWORD);
+    wifiManager = new WiFiManager(AP_SSID, AP_PASSWORD);
     wifiManager->begin();
 
     ntpClient = new NTPClient();
@@ -170,11 +170,13 @@ void setup() {
 
     registerApiEndpoints(webserver);
 
-    permanentUpdater.setup(&webserver->raw(), "/update");
+    // GruClock: always-on update page at the same URL as the stock firmware (/update) with validated
+    // firmware + filesystem upload (see boot/SafeUpdate.h), so the device can always be reflashed over Wi-Fi
+    safeupdate::registerPage(webserver->raw(), "/update");
     Logger::info("Permanent OTA page enabled at /update", "Global");
 
     if (!littleFsReadyForStatic) {
-        httpUpdater.setup(&webserver->raw(), "/legacyupdate");
+        safeupdate::registerPage(webserver->raw(), "/legacyupdate");
         Logger::warn("Enabled legacy OTA route because LittleFS is unavailable or empty", "Global");
     } else {
         webserver->serveStaticC("/", "/web/index.html", "text/html");
@@ -188,6 +190,9 @@ void setup() {
     delay(LOADING_DELAY_MS);
 
     DisplayManager::drawStartup(wifiManager->getIP().toString());
+
+    // GruClock: the three pages start after the startup screen (IP) has been visible for a few seconds
+    ClockPages::begin();
 
     if (METRICS_ENDPOINT[0] != '\0' && WiFiManager::isConnected() && !wifiManager->isApMode()) {
         DashboardManager::begin(METRICS_ENDPOINT);
@@ -204,8 +209,12 @@ void loop() {
         return;
     }
 
+    // GruClock: only call the boot "stable" once every enabled clock page has been drawn at least once
+    // (so a crash on e.g. the countdown/party page still ends in rescue mode), or after 15 min at the latest
+    // (no Wi-Fi / no time -> pages are never drawn).
     static bool bootStableMarked = false;
-    if (!bootStableMarked && millis() >= BOOT_STABLE_MS) {
+    if (!bootStableMarked && millis() >= BOOT_STABLE_MS &&
+        (ClockPages::allEnabledPagesRendered() || millis() >= BOOT_STABLE_FALLBACK_MS)) {
         RescueMode::markBootStable();
         bootStableMarked = true;
     }
@@ -214,11 +223,16 @@ void loop() {
         webserver->handleClient();
     }
 
+    if (wifiManager != nullptr) {
+        wifiManager->loop();
+    }
+
     if (ntpClient != nullptr) {
         ntpClient->loop();
     }
 
     DisplayManager::update();
+    ClockPages::loop();
 
     if (METRICS_ENDPOINT[0] != '\0' && wifiManager != nullptr && WiFiManager::isConnected() &&
         !wifiManager->isApMode()) {
@@ -226,7 +240,7 @@ void loop() {
     }
 
     static unsigned long last_free_heap_log = 0;
-    static constexpr unsigned long FREE_HEAP_LOG_INTERVAL_MS = 10000UL;
+    static constexpr unsigned long FREE_HEAP_LOG_INTERVAL_MS = 300000UL;  // GruClock: every 5 min (log is kept in RAM)
     unsigned long now = millis();
 
     if (now - last_free_heap_log >= FREE_HEAP_LOG_INTERVAL_MS) {

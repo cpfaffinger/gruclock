@@ -223,9 +223,21 @@ auto SecureStorage::put(const char* key, const char* value) -> bool {
         };
     }
 
+    // GruClock: keep the in-memory document in sync with the EEPROM. If the new value does not fit, restore
+    // the previous one; otherwise every later put() (token, Wi-Fi, rescue counters) would fail until reboot.
+    const bool hadKey = !_doc[key].isNull();
+    const String previous = hadKey ? String(static_cast<const char*>(_doc[key] | "")) : String();
     _doc[key] = value;
 
-    return flushToEEPROM();
+    if (flushToEEPROM()) {
+        return true;
+    }
+    if (!hadKey) {
+        _doc.remove(key);
+        return false;
+    }
+    _doc[key] = previous;
+    return false;
 }
 
 /**

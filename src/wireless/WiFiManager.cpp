@@ -22,16 +22,25 @@
 
 #include "wireless/WiFiManager.h"
 #include "display/DisplayManager.h"
+#include "config/ConfigManager.h"
+
+extern ConfigManager configManager;
+
+static constexpr uint32_t KNOWN_NET_TIMEOUT_MS = 10000;
+static constexpr uint32_t HIDDEN_NET_TIMEOUT_MS = 8000;
+static constexpr uint32_t CONNECT_POLL_MS = 250;
+static constexpr unsigned long STA_LOST_GRACE_MS = 30000UL;    // let the SDK auto-reconnect first
+static constexpr unsigned long STA_RETRY_INTERVAL_MS = 120000UL;
+static constexpr unsigned long AP_RETRY_INTERVAL_MS = 300000UL;
+static constexpr uint8_t STA_RETRIES_BEFORE_AP = 3;
 
 static constexpr int LOADING_BAR_TEXT_X = 20;
 static constexpr int LOADING_BAR_TEXT_Y = 60;
 static constexpr int LOADING_BAR_Y = 110;
-static constexpr int LOADING_DELAY_MS = 1000;
 
 /**
  * @brief Maximum number of attempts to connect to a wifi network
  */
-static constexpr int MAX_CONNECTION_ATTEMPTS = 20;
 
 /**
  * @brief Delay in milliseconds between wifi connection attempts
@@ -46,43 +55,132 @@ static constexpr uint32_t CONNECTION_DELAY_MS = 500;
  * @param apSsid The SSID for the WiFi access point mode
  * @param apPass The password for the WiFi access point mode
  */
-WiFiManager::WiFiManager(const char* staSsid, const char* staPass, const char* apSsid, const char* apPass)
-    : _staSsid(staSsid), _staPass(staPass), _apSsid(apSsid), _apPass(apPass) {}
+WiFiManager::WiFiManager(const char* apSsid, const char* apPass) : _apSsid(apSsid), _apPass(apPass) {}
 
 auto WiFiManager::begin() -> void {
+    ESP8266WiFiClass::persistent(false);  // GruClock: credentials live in SecureStorage, avoid SDK flash writes
+    WiFi.setAutoReconnect(true);
+
     if (!startStationMode()) {
         startAccessPointMode();
     }
+    _lastAttemptMs = millis();
 
     Logger::info("Wifi active", "WiFiManager");
     Logger::info(String("Mode : " + String(_apMode ? "AP" : "STA")).c_str(), "WiFiManager");
-    Logger::info(String("SSID : " + String(_apMode ? _apSsid : _staSsid)).c_str(), "WiFiManager");
+    Logger::info(String("SSID : " + String(_apMode ? String(_apSsid) : WiFiManager::getConnectedSSID())).c_str(), "WiFiManager");
     Logger::info(String("IP   : " + getIP().toString()).c_str(), "WiFiManager");
 }
 
+auto WiFiManager::startStationMode() -> bool { return connectKnownNetworks(); }
+
+auto WiFiManager::waitForConnection(uint32_t timeoutMs) -> bool {
+    const unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
+        delay(CONNECT_POLL_MS);
+    }
+    return WiFi.status() == WL_CONNECTED;
+}
+
 /**
- * @brief Attempts to connect the device to a WiFi network in station mode
+ * @brief GruClock: connect to the first reachable network of the prioritised list
  *
- * @return true if the device successfully connects to the WiFi network false otherwise
+ * Visible networks are tried in list order first; networks that did not show up in the scan
+ * (possibly hidden SSIDs) are tried afterwards with a shorter timeout.
  */
-auto WiFiManager::startStationMode() -> bool {
+auto WiFiManager::connectKnownNetworks() -> bool {
+    const std::vector<WifiCredential> networks = configManager.wifiList;  // copy: list may change via API
+    if (networks.empty()) {
+        Logger::warn("No Wi-Fi networks configured", "WiFiManager");
+        return false;
+    }
+
     WiFi.mode(WIFI_STA);
-    WiFi.begin(_staSsid, _staPass);
-    int attempts = 0;
+    WiFi.disconnect();
 
-    Logger::info("Connecting to WiFi...", "WiFiManager");
+    const int8_t found = WiFi.scanNetworks();  // < 0 = scan failed
+    std::vector<bool> visible(networks.size(), found <= 0);  // scan failed -> treat all as visible
+    for (size_t idx = 0; idx < networks.size(); ++idx) {
+        for (int8_t i = 0; i < found && !visible[idx]; ++i) {
+            if (WiFi.SSID(i) == networks[idx].ssid.c_str()) {
+                visible[idx] = true;
+            }
+        }
+    }
+    WiFi.scanDelete();
 
-    while (WiFi.status() != WL_CONNECTED && attempts < MAX_CONNECTION_ATTEMPTS) {
-        delay(CONNECTION_DELAY_MS);
-        attempts++;
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool wantVisible = pass == 0;
+        for (size_t idx = 0; idx < networks.size(); ++idx) {
+            if (visible[idx] != wantVisible) {
+                continue;
+            }
+            Logger::info((String("Trying Wi-Fi #") + String(idx + 1) + ": " + networks[idx].ssid.c_str()).c_str(),
+                         "WiFiManager");
+            WiFi.begin(networks[idx].ssid.c_str(), networks[idx].password.c_str());
+            if (waitForConnection(wantVisible ? KNOWN_NET_TIMEOUT_MS : HIDDEN_NET_TIMEOUT_MS)) {
+                _apMode = false;
+                _disconnectedSinceMs = 0;
+                Logger::info((String("Connected to ") + networks[idx].ssid.c_str() + ", IP " +
+                              WiFi.localIP().toString())
+                                 .c_str(),
+                             "WiFiManager");
+                return true;
+            }
+            WiFi.disconnect();
+        }
+    }
+    Logger::warn("None of the configured Wi-Fi networks could be joined", "WiFiManager");
+    return false;
+}
+
+/**
+ * @brief GruClock: background reconnect
+ *  - station mode: if the connection is lost for 30 s, re-run the prioritised list (every 2 min)
+ *  - AP mode: every 5 min, if nobody is connected to the AP, try the known networks again
+ */
+auto WiFiManager::loop() -> void {
+    const unsigned long now = millis();
+
+    if (_apMode) {
+        if (!configManager.wifiList.empty() && WiFi.softAPgetStationNum() == 0 &&
+            now - _lastAttemptMs >= AP_RETRY_INTERVAL_MS) {
+            _lastAttemptMs = now;
+            Logger::info("AP mode: retrying known Wi-Fi networks", "WiFiManager");
+            if (!connectKnownNetworks()) {
+                startAccessPointMode();
+            } else {
+                _failedRetries = 0;
+            }
+        }
+        return;
     }
 
     if (WiFi.status() == WL_CONNECTED) {
-        _apMode = false;
-        return true;
+        _disconnectedSinceMs = 0;
+        return;
     }
-
-    return false;
+    if (_disconnectedSinceMs == 0) {
+        _disconnectedSinceMs = now == 0 ? 1 : now;
+        return;
+    }
+    if (now - _disconnectedSinceMs >= STA_LOST_GRACE_MS && now - _lastAttemptMs >= STA_RETRY_INTERVAL_MS) {
+        _lastAttemptMs = now;
+        Logger::warn("Wi-Fi connection lost, trying the known networks", "WiFiManager");
+        if (connectKnownNetworks()) {
+            _failedRetries = 0;
+            return;
+        }
+        ++_failedRetries;
+        // GruClock: never stay unreachable - after a few failed rounds open the own access point
+        // (192.168.4.1 with /update); AP mode keeps retrying the known networks every 5 minutes.
+        if (_failedRetries >= STA_RETRIES_BEFORE_AP) {
+            Logger::warn("Known Wi-Fi networks unreachable, starting access point", "WiFiManager");
+            _failedRetries = 0;
+            _disconnectedSinceMs = 0;
+            startAccessPointMode();
+        }
+    }
 }
 
 void WiFiManager::scanNetworks(JsonArray& out) {
@@ -146,7 +244,10 @@ auto WiFiManager::connectToNetwork(const char* ssid, const char* pass, uint32_t 
 
     DisplayManager::drawLoadingBar(1.0F, LOADING_BAR_Y);
 
-    startAccessPointMode();
+    // GruClock: fall back to the known networks before giving up and opening the access point
+    if (!connectKnownNetworks()) {
+        startAccessPointMode();
+    }
 
     return false;
 }

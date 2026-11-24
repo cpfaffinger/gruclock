@@ -29,6 +29,9 @@
 #include "config/ConfigManager.h"
 #include "wireless/WiFiManager.h"
 #include "ntp/NTPClient.h"
+#include "boot/SafeUpdate.h"
+#include "boot/RescueMode.h"
+#include "clock/ClockPages.h"
 
 extern ConfigManager configManager;
 extern WiFiManager* wifiManager;
@@ -54,6 +57,10 @@ void handleDeleteGif(Webserver* webserver);
 static constexpr int WIFI_CONNECT_TIMEOUT_MS = 15000;
 static constexpr size_t NTP_CONFIG_DOC_SIZE = 512;
 static constexpr int BEARER_LEN = 7;
+// GruClock: how long OTA / Wi-Fi / rotation messages stay on screen before the clock pages return
+static constexpr uint32_t PAGES_HOLD_OTA_MS = 4000;
+static constexpr uint32_t PAGES_HOLD_WIFI_MS = 5000;
+static constexpr uint32_t PAGES_HOLD_ROTATION_MS = 3000;
 
 /**
  * @brief Register API endpoints for the webserver
@@ -63,6 +70,9 @@ static constexpr int BEARER_LEN = 7;
  */
 void registerApiEndpoints(Webserver* webserver) {
     Logger::info("Registering API endpoints", "API");
+
+    // GruClock: clock pages, countdown, Wi-Fi list, optional token protection
+    registerGruClockApi(webserver);
 
     // @openapi {get} /wifi/scan version=v1 group=WiFi summary="Scan available WiFi networks" requiresAuth=true
     // responses=200:application/json,401:application/json
@@ -188,6 +198,8 @@ void registerApiEndpoints(Webserver* webserver) {
  * @return void
  */
 void setCorsHeaders(Webserver* webserver) {
+    // GruClock: API answers are live data, never cache them
+    webserver->raw().sendHeader("Cache-Control", "no-store");
     webserver->raw().sendHeader("Access-Control-Allow-Origin", "*");
     webserver->raw().sendHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
     webserver->raw().sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
@@ -200,7 +212,7 @@ void setCorsHeaders(Webserver* webserver) {
  *
  * @return true if token is valid false otherwise
  */
-static auto validateBearerToken(Webserver* webserver) -> bool {
+auto bearerTokenMatches(Webserver* webserver) -> bool {
     if (!webserver->raw().hasHeader("Authorization")) {
         return false;
     }
@@ -222,12 +234,22 @@ static auto validateBearerToken(Webserver* webserver) -> bool {
 }
 
 /**
+ * @brief GruClock: token protection is optional (off by default). When it is off every request is allowed.
+ */
+static auto validateBearerToken(Webserver* webserver) -> bool {
+    if (!configManager.api_auth_enabled) {
+        return true;
+    }
+    return bearerTokenMatches(webserver);
+}
+
+/**
  * @brief Enforce bearer token check and send 401 response if invalid
  * @param webserver Pointer to the Webserver instance
  *
  * @return true if token is valid false otherwise
  */
-static auto requireBearerToken(Webserver* webserver) -> bool {
+auto requireBearerToken(Webserver* webserver) -> bool {
     if (validateBearerToken(webserver)) {
         return true;
     }
@@ -316,10 +338,11 @@ void handleTokenSave(Webserver* webserver) {
 
     const char* newToken = ddoc["token"] | "";
 
-    if (strlen(newToken) == 0) {
+    // GruClock: bounded length, an oversized token could not be stored in the 2 KB SecureStorage
+    if (strlen(newToken) == 0 || strlen(newToken) > MAX_TOKEN_LEN) {
         JsonDocument doc;
         doc["status"] = "error";
-        doc["message"] = "token field is required";
+        doc["message"] = "token: 1..64 characters";
 
         String json;
         serializeJson(doc, json);
@@ -332,12 +355,19 @@ void handleTokenSave(Webserver* webserver) {
         return;
     }
 
+    const String previousToken = configManager.getApiToken();
     configManager.setApiToken(newToken);
     configManager.save();
 
+    // GruClock: only report success if the token really is persisted, otherwise keep the old one in RAM
+    const bool stored = configManager.secure.get("api_token", "") == newToken;
+    if (!stored) {
+        configManager.setApiToken(previousToken.c_str());
+    }
+
     JsonDocument doc;
-    doc["status"] = "ok";
-    doc["message"] = "Token saved successfully";
+    doc["status"] = stored ? "ok" : "error";
+    doc["message"] = stored ? "Token saved successfully" : "Token could not be stored";
 
     String json;
     serializeJson(doc, json);
@@ -658,6 +688,7 @@ void handleReboot(Webserver* webserver) {
     webserver->raw().send(HTTP_CODE_OK, "application/json", json);
 
     delay(rebootDelayMs);
+    RescueMode::markBootStable();  // GruClock: an intentional restart is not a failed boot
     ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
 }
 
@@ -921,6 +952,7 @@ void handleDisplayRotationSet(Webserver* webserver) {
     }
 
     DisplayManager::setRotation(newRotation, currentIP);
+    ClockPages::pauseFor(PAGES_HOLD_ROTATION_MS);
 
     if (!configManager.save()) {
         JsonDocument doc;
@@ -1037,6 +1069,7 @@ void handleOtaFinished(Webserver* webserver) {
 
     if (!otaError) {
         delay(rebootDelayMs);
+        RescueMode::markBootStable();  // GruClock: an intentional restart is not a failed boot
         ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
     }
 }
@@ -1313,6 +1346,7 @@ void handleWifiConnect(Webserver* webserver) {
     bool connectOk = false;
     if (wifiManager != nullptr) {
         connectOk = wifiManager->connectToNetwork(ssid, password, WIFI_CONNECT_TIMEOUT_MS);
+        ClockPages::pauseFor(PAGES_HOLD_WIFI_MS);  // keep "Connected / IP" visible
     }
 
     JsonDocument resp;
@@ -1322,8 +1356,8 @@ void handleWifiConnect(Webserver* webserver) {
 
     if (connectOk) {
         resp["ip"] = wifiManager->getIP().toString();
-        configManager.setWiFi(ssid, password);
-        configManager.save();
+        // GruClock: remember the network in the prioritised list (new networks go to the top)
+        resp["saved"] = configManager.upsertWifi(ssid, password);
     }
 
     if (!connectOk) {
@@ -1383,22 +1417,8 @@ static void otaHandleStart(HTTPUpload& upload, int mode) {
                                     true);
     DisplayManager::drawLoadingBar(0.0F, OTA_LOADING_Y_OFFSET);
 
-    int constexpr security_space = 0x1000;
-    u_int constexpr bin_mask = 0xFFFFF000;
-
-    FSInfo fs_info;
-    LittleFS.info(fs_info);
-    size_t fsSize = fs_info.totalBytes;
-    size_t maxSketchSpace =
-        (ESP.getFreeSketchSpace() - security_space) &  // NOLINT(readability-static-accessed-through-instance)
-        bin_mask;
-    size_t place = (mode == U_FS) ? fsSize : maxSketchSpace;
-
-    if (!Update.begin(place, mode)) {
-        otaError = true;
-        otaStatus = Update.getErrorString();
-        Logger::error((String("Update.begin failed: ") + otaStatus).c_str(), "API::OTA");
-    }
+    // GruClock: all uploads go through the validated write path (boot/SafeUpdate.h)
+    safeupdate::start(mode == U_FS);
 }
 
 /**
@@ -1409,36 +1429,41 @@ static void otaHandleStart(HTTPUpload& upload, int mode) {
  * @return void
  */
 static void otaHandleWrite(HTTPUpload& upload) {
-    if (!otaError) {
-        if (otaCancelRequested) {
-            Update.end();
-            otaError = true;
-            otaStatus = "Update canceled";
-            otaInProgress = false;
-            Logger::warn("OTA canceled by user", "API::OTA");
-
-            DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Canceled", 2, LCD_WHITE, LCD_BLACK,
-                                            true);
-            DisplayManager::drawLoadingBar(0.0F, OTA_LOADING_Y_OFFSET);
-
-            return;
-        }
-
-        if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
-            otaError = true;
-            otaStatus = Update.getErrorString();
-            Logger::error((String("Write failed: ") + otaStatus).c_str(), "API::OTA");
-        }
-
-        otaSize += upload.currentSize;
-
-        float progress = 0.0F;
-        if (otaTotal > 0) {
-            progress = static_cast<float>(otaSize) / static_cast<float>(otaTotal);
-        }
-
-        DisplayManager::drawLoadingBar(progress, OTA_LOADING_Y_OFFSET);
+    if (otaError) {
+        return;
     }
+    if (otaCancelRequested) {
+        safeupdate::abort();
+        otaError = true;
+        otaStatus = "Update canceled";
+        otaInProgress = false;
+        Logger::warn("OTA canceled by user", "API::OTA");
+
+        DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Canceled", 2, LCD_WHITE, LCD_BLACK,
+                                        true);
+    ClockPages::pauseFor(PAGES_HOLD_OTA_MS);
+        DisplayManager::drawLoadingBar(0.0F, OTA_LOADING_Y_OFFSET);
+
+        return;
+    }
+
+    if (!safeupdate::write(upload.buf, upload.currentSize)) {
+        otaError = true;
+        otaStatus = safeupdate::lastError();
+        DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Rejected", 2, LCD_WHITE, LCD_BLACK,
+                                        true);
+        ClockPages::pauseFor(PAGES_HOLD_OTA_MS);
+        return;
+    }
+
+    otaSize += upload.currentSize;
+
+    float progress = 0.0F;
+    if (otaTotal > 0) {
+        progress = static_cast<float>(otaSize) / static_cast<float>(otaTotal);
+    }
+
+    DisplayManager::drawLoadingBar(progress, OTA_LOADING_Y_OFFSET);
 }
 
 /**
@@ -1449,24 +1474,23 @@ static void otaHandleWrite(HTTPUpload& upload) {
  *
  * @return void
  */
-static void otaHandleEnd(HTTPUpload& /*upload*/, int mode) {
-    if (!otaError) {
-        if (Update.end(true)) {
-            if (mode == U_FS) {
-                Logger::info("OTA FS update complete, mounting file system...", "API::OTA");
-                LittleFS.begin();
-            }
+static void otaHandleEnd(HTTPUpload& /*upload*/, int /*mode*/) {
+    if (otaError) {
+        return;
+    }
+    if (safeupdate::finish()) {
+        otaStatus = String("Update OK (") + String(otaSize) + " bytes)";
+        Logger::info(otaStatus.c_str(), "API::OTA");
 
-            otaStatus = String("Update OK (") + String(otaSize) + " bytes)";
-            Logger::info(otaStatus.c_str(), "API::OTA");
-
-            DisplayManager::drawLoadingBar(1.0F, OTA_LOADING_Y_OFFSET);
-            DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Success!", 2, LCD_WHITE, LCD_BLACK,
-                                            true);
-        } else {
-            otaError = true;
-            otaStatus = Update.getErrorString();
-        }
+        DisplayManager::drawLoadingBar(1.0F, OTA_LOADING_Y_OFFSET);
+        DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Success!", 2, LCD_WHITE, LCD_BLACK,
+                                        true);
+    } else {
+        otaError = true;
+        otaStatus = safeupdate::lastError();
+        DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Rejected", 2, LCD_WHITE, LCD_BLACK,
+                                        true);
+        ClockPages::pauseFor(PAGES_HOLD_OTA_MS);
     }
 }
 
@@ -1478,13 +1502,14 @@ static void otaHandleEnd(HTTPUpload& /*upload*/, int mode) {
  * @return void
  */
 static void otaHandleAborted(HTTPUpload& /*upload*/) {
-    Update.end();
+    safeupdate::abort();
     otaError = true;
     otaStatus = "Update aborted";
     otaInProgress = false;
     otaCancelRequested = false;
 
     DisplayManager::drawTextWrapped(OTA_TEXT_X_OFFSET, OTA_TEXT_Y_OFFSET, "Aborted", 2, LCD_WHITE, LCD_BLACK, true);
+    ClockPages::pauseFor(PAGES_HOLD_OTA_MS);
     DisplayManager::drawLoadingBar(0.0F, OTA_LOADING_Y_OFFSET);
 }
 

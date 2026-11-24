@@ -24,8 +24,9 @@
 
 enum LogLevel { LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR };
 
-static constexpr LogLevel LOG_MIN_LEVEL = LOG_WARN;
-static constexpr size_t LOG_BUFFER_MAX_ENTRIES = 20;
+// GruClock: keep INFO and above in the RAM ring buffer (system log in the web interface / API)
+static constexpr LogLevel LOG_MIN_LEVEL = LOG_INFO;
+static constexpr size_t LOG_BUFFER_MAX_ENTRIES = 40;
 static constexpr size_t LOG_ENTRY_MAX_LEN = 96;
 
 class Logger {

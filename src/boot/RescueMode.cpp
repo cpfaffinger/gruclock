@@ -22,7 +22,7 @@
 #include <ArduinoJson.h>
 #include <Logger.h>
 #include <Updater.h>
-#include <ESP8266HTTPUpdateServer.h>
+#include "boot/SafeUpdate.h"
 
 #include "boot/RescueMode.h"
 #include "project_version.h"
@@ -37,7 +37,8 @@ bool RescueMode::_active = false;
 // RTC memory layout: 4-byte aligned struct stored at user RTC offset 0
 // ESP8266 RTC user memory starts at offset 64 (256 bytes user area = 64 uint32_t slots)
 static constexpr uint32_t RTC_MAGIC = 0x524D4246;  // "RMBF" – Rescue Mode Boot Flag
-static constexpr int RTC_OFFSET = 0;               // First user-accessible RTC slot (byte offset)
+// GruClock: user RTC blocks 0..31 (128 bytes) hold eboot's update command; keep out of its way
+static constexpr int RTC_OFFSET = 32;  // in 4-byte blocks
 
 struct RtcBootData {
     uint32_t magic;
@@ -58,13 +59,8 @@ static constexpr size_t LOG_BUF_SIZE = 96;
 static constexpr int RESCUE_AP_DELAY_MS = 100;
 static constexpr int REBOOT_DELAY_MS = 500;
 static constexpr uint32_t FLASH_KB_DIV = 1024;
-static constexpr uint32_t OTA_OFFSET = 0x1000;
-static constexpr uint32_t OTA_MASK = 0xFFFFF000;
 
 static Webserver* rescueWebserver = nullptr;
-// GruClock: same browser update page as in normal mode (firmware + filesystem), so rescue mode
-// can always be left without curl or the API.
-static ESP8266HTTPUpdateServer rescueUpdater;
 
 /**
  * @brief Read boot data from RTC memory
@@ -198,7 +194,9 @@ auto RescueMode::run() -> void {
 
     registerRescueApi();
 
-    rescueUpdater.setup(&rescueWebserver->raw(), "/update");
+    // GruClock: same validated browser update page as in normal mode (firmware + filesystem), so rescue
+    // mode can always be left without curl or the API.
+    safeupdate::registerPage(rescueWebserver->raw(), "/update");
 
     Logger::info("Rescue mode ready", "RescueMode");
 }
@@ -382,11 +380,12 @@ static void handleRescueTokenReset() {
 
     const char* newToken = ddoc["token"] | "";
 
-    if (strlen(newToken) == 0) {
+    // GruClock: bounded length, an oversized token could not be stored in the 2 KB SecureStorage
+    if (strlen(newToken) == 0 || strlen(newToken) > MAX_TOKEN_LEN) {
         JsonDocument doc;
 
         doc["status"] = "error";
-        doc["message"] = "token field is required";
+        doc["message"] = "token: 1..64 characters";
 
         String json;
         serializeJson(doc, json);
@@ -397,8 +396,10 @@ static void handleRescueTokenReset() {
         return;
     }
 
+    // GruClock: store the token directly in SecureStorage. Rescue mode does not load /config.json (a broken
+    // config must not be able to stop rescue mode), so save() would overwrite it with defaults.
     configManager.setApiToken(newToken);
-    configManager.save();
+    configManager.secure.put("api_token", newToken);
 
     JsonDocument doc;
     doc["status"] = "ok";
@@ -441,16 +442,17 @@ static void handleRescueReboot() {
 static void handleRescueOtaUpload() {
     HTTPUpload& upload = rescueWebserver->raw().upload();
 
+    // GruClock: validated write path (rejects non-GruClock / non-stock images before activation)
     if (upload.status == UPLOAD_FILE_START) {
-        uint32_t maxSize =
-            (ESP.getFreeSketchSpace() - OTA_OFFSET) & OTA_MASK;  // NOLINT(readability-static-accessed-through-instance)
         Logger::info("Rescue OTA upload started", "RescueMode");
-        Update.begin(maxSize, U_FLASH);
+        safeupdate::start(false);
     } else if (upload.status == UPLOAD_FILE_WRITE) {
-        Update.write(upload.buf, upload.currentSize);
+        safeupdate::write(upload.buf, upload.currentSize);
     } else if (upload.status == UPLOAD_FILE_END) {
-        Update.end(true);
+        safeupdate::finish();
         Logger::info("Rescue OTA upload finished", "RescueMode");
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        safeupdate::abort();
     }
 }
 
@@ -460,13 +462,10 @@ static void handleRescueOtaUpload() {
 static void handleRescueOtaFinished() {
     JsonDocument doc;
 
-    doc["status"] = "ok";
-    doc["message"] = "OTA update successful, rebooting...";
-
-    if (Update.hasError()) {
-        doc["status"] = "error";
-        doc["message"] = "OTA update failed";
-    }
+    const bool updateOk = !safeupdate::failed() && safeupdate::bytesWritten() > 0;
+    doc["status"] = updateOk ? "ok" : "error";
+    doc["message"] = updateOk ? String("OTA update successful, rebooting...")
+                        : String("OTA update failed: ") + safeupdate::lastError();
 
     String json;
     serializeJson(doc, json);
@@ -474,7 +473,7 @@ static void handleRescueOtaFinished() {
     rescueCors();
     rescueWebserver->raw().send(HTTP_CODE_OK, "application/json", json);
 
-    if (!Update.hasError()) {
+    if (updateOk) {
         delay(REBOOT_DELAY_MS);
         ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
     }

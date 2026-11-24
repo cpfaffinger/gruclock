@@ -18,6 +18,7 @@
  */
 
 #include "display/Gif.h"
+#include <new>
 #include "display/DisplayManager.h"
 #include <Arduino_GFX_Library.h>
 #include <array>
@@ -53,7 +54,7 @@ Gif::~Gif() {
  */
 auto Gif::begin() -> bool {
     if (m_gif == nullptr) {
-        m_gif = new AnimatedGIF();
+        m_gif = new (std::nothrow) AnimatedGIF();  // GruClock: ~23 KB; fail cleanly instead of an OOM reset
 
         if (m_gif == nullptr) {
             return false;

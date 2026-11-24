@@ -75,8 +75,15 @@ function logsHandler() {
         });
     },
 
+    autoRefresh: true,
+    timer: null,
+
     init() {
       this.fetchLogs();
+      // GruClock: live view of the RAM log (last 40 lines)
+      this.timer = setInterval(() => {
+        if (this.autoRefresh && !this.loading) this.fetchLogs();
+      }, 3000);
     },
   };
 }

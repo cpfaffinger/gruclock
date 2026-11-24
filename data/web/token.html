@@ -10,6 +10,7 @@
     <script src="./js/utils.js"></script>
     <script src="./js/themeSwitcher.js"></script>
     <script src="./js/tokenHandler.js"></script>
+    <script src="./js/authHandler.js"></script>
     <script src="./js/main.js"></script>
   </head>
   <body>
@@ -17,6 +18,20 @@
       <header id="header-placeholder"></header>
 
       <a href="./index.html" class="wifi-back-link">← Back to Home</a>
+
+      <section x-data="authHandler()" x-init="init()">
+        <h2>Token-Schutz</h2>
+        <p>
+          Status: <strong x-text="enabled ? 'aktiv – API und Einstellungen nur mit Token' : 'aus – keine Anmeldung nötig'"></strong>
+        </p>
+        <p><small>
+          Standard ist aus. Zum Einschalten zuerst unten einen Token speichern bzw. ändern; der Token wird beim
+          Einschalten mitgeschickt, damit du dich nicht aussperrst. Die Update-Seite /update ist davon nicht betroffen.
+        </small></p>
+        <button type="button" x-show="!enabled" @click="setEnabled(true)" :disabled="busy">Token-Schutz einschalten</button>
+        <button type="button" x-show="enabled" class="secondary" @click="setEnabled(false)" :disabled="busy">Token-Schutz ausschalten</button>
+        <p x-text="msg"></p>
+      </section>
 
       <section x-data="tokenHandler()" x-init="init()">
         <h2>Bearer Token</h2>

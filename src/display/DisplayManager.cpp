@@ -20,6 +20,7 @@
 #include <SPI.h>
 #include <Logger.h>
 #include <array>
+#include <new>
 #include <algorithm>
 #include <Arduino.h>
 
@@ -657,7 +658,7 @@ void DisplayManager::drawLoadingBar(float progress, int yPos, int barWidth, int 
  */
 auto DisplayManager::playGifFullScreen(const String& path, uint32_t timeMs) -> bool {
     if (g_gif == nullptr) {
-        g_gif = new Gif();
+        g_gif = new (std::nothrow) Gif();  // GruClock: fail cleanly instead of an OOM reset
         if (g_gif == nullptr) {
             Logger::error("Failed to allocate GIF decoder", "DisplayManager");
             return false;
@@ -717,6 +718,8 @@ auto DisplayManager::stopGif() -> bool {
  *
  * @return void
  */
+auto DisplayManager::isGifPlaying() -> bool { return g_gif != nullptr && g_gif->isPlaying(); }
+
 auto DisplayManager::update() -> void {
     if (g_gif != nullptr) {
         g_gif->update();

@@ -26,23 +26,30 @@
 
 class WiFiManager {
    public:
-    WiFiManager(const char* staSsid, const char* staPass, const char* apSsid, const char* apPass);
+    // GruClock: station networks come from configManager.wifiList (priority order, top first)
+    WiFiManager(const char* apSsid, const char* apPass);
     void begin();
+    // Reconnects in the background: lost station connection, or periodic retry while in AP mode.
+    void loop();
     bool startStationMode();
     bool startAccessPointMode();
     bool isApMode() const;
     IPAddress getIP() const;
     static void scanNetworks(JsonArray& out);
     bool connectToNetwork(const char* ssid, const char* pass, uint32_t timeoutMs = 10000);
+    // Tries the known networks: visible ones in priority order first, then the rest (hidden SSIDs).
+    bool connectKnownNetworks();
     static bool isConnected();
     static String getConnectedSSID();
 
    private:
-    const char* _staSsid;
-    const char* _staPass;
     const char* _apSsid;
     const char* _apPass;
     bool _apMode = false;
+    unsigned long _lastAttemptMs = 0;
+    unsigned long _disconnectedSinceMs = 0;
+    uint8_t _failedRetries = 0;
+    static bool waitForConnection(uint32_t timeoutMs);
 };
 
 #endif  // WIFI_MANAGER_H
