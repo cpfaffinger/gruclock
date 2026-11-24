@@ -30,8 +30,8 @@
 - [Support](#support)
 
 <div align="center">
-   <img src=".github/assets/01-showcase.jpg" alt="HelloCubic Lite Showcase" width="1000" />
-   <a href="https://www.youtube.com/watch?v=ga3Aeqo_rWA" target="_blank" ><img src=".github/assets/01-showcase.gif" alt="HelloCubic Lite Showcase" width="1000" /></a>
+   <img src="../.github/assets/01-showcase.jpg" alt="HelloCubic Lite Showcase" width="1000" />
+   <a href="https://www.youtube.com/watch?v=ga3Aeqo_rWA" target="_blank" ><img src="../.github/assets/01-showcase.gif" alt="HelloCubic Lite Showcase" width="1000" /></a>
    <br>
     <em>open firmware showcase working on both hellocubic and smalltv</em>
 </div>
@@ -40,7 +40,7 @@
 
 **Warning: I am not responsible for bricking your devices. Flash at your own risk**
 
-**I recommend making a complete [backup](backup/readme.md) of your flash before doing anything**
+**I recommend making a complete [backup](../backup/readme.md) of your flash before doing anything**
 **I've upload my factory backup (version 7.0.17 for cube and 9.0.40 for small tv); it might be useful. Backup tested and approved, it works**
 
 ## Teardown
@@ -55,8 +55,8 @@
 - **Case**: 3d printed
 
 <div align="center">
-   <img src=".github/assets/02-disassembly-cube.jpg" alt="Cube Disassembly" width="1000" />
-   <img src=".github/assets/02-disassembly-tv.jpg" alt="Cube Disassembly" width="1000" />
+   <img src="../.github/assets/02-disassembly-cube.jpg" alt="Cube Disassembly" width="1000" />
+   <img src="../.github/assets/02-disassembly-tv.jpg" alt="Cube Disassembly" width="1000" />
    <br>
    <em>Cube & TV Disassembly</em>
 </div>
@@ -108,8 +108,8 @@ Many 1.3" ST7789 modules keep the backlight enabled when **BLK** is left floatin
 Be aware that **GPIO 0** and **GPIO 2** are ESP8266 boot strap pins. This wiring matches the original hardware used by the firmware, but if your module pulls either line to the wrong level during reset the ESP8266 may fail to boot.
 
 <div align="center">
-   <img src=".github/assets/03-pinout.jpg" alt="Pinout Diagram" width="1000" />
-   <img src=".github/assets/03-nodemcu.png" alt="NodeMCU working" width="500" />
+   <img src="../.github/assets/03-pinout.jpg" alt="Pinout Diagram" width="1000" />
+   <img src="../.github/assets/03-nodemcu.png" alt="NodeMCU working" width="500" />
    <br>
    <em>Pin Wiring Diagram (exact same for small tv) && NodeMCU working</em>
 </div>

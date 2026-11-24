@@ -44,3 +44,6 @@ include/project_version.h
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 config.json
+
+# GruClock: the generic default config is part of the filesystem image (no secrets in it)
+!data/config.json
