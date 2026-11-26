@@ -200,13 +200,29 @@ auto ConfigManager::upsertWifi(const char* newSsid, const char* newPassword) -> 
  */
 auto ConfigManager::load() -> bool {
     loadAttempted = true;
+
+    // GruClock: the EEPROM sector holding the Wi-Fi list is erased and rewritten on every change; a power
+    // cut in that moment loses it. A copy lives in LittleFS (power-loss safe): restore from it if the
+    // EEPROM could not be read, otherwise make sure the copy exists.
+    const bool fsMounted = LittleFS.begin();
+    if (fsMounted) {
+        secure.enableBackup(SECURE_BACKUP_PATH);
+        if (secure.loadFailed()) {
+            if (secure.restoreFromBackup()) {
+                Logger::warn("Wi-Fi list / API token restored from the LittleFS backup", "ConfigManager");
+            }
+        } else {
+            secure.syncBackup();
+        }
+    }
+
     // GruClock: secrets live in SecureStorage, so load them even if /config.json is missing or broken
     this->api_token = secure.get("api_token", "").c_str();
     loadWifiList(*this);
     this->ssid = wifiList.empty() ? "" : wifiList.front().ssid;
     this->password = wifiList.empty() ? "" : wifiList.front().password;
 
-    if (!LittleFS.begin()) {
+    if (!fsMounted) {
         Logger::error("Failed to mount LittleFS", "ConfigManager");
         return false;
     }

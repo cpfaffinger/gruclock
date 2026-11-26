@@ -115,9 +115,10 @@ void setup() {
         Logger::info("SecureStorage initialized successfully", "ConfigManager");
     }
 
-    // GruClock: boot-loop detection runs BEFORE the filesystem is mounted and the configuration is parsed,
-    // so a crash in either (or anything later) is counted and leads to rescue mode with /update.
-    // Rescue mode does not need the filesystem.
+    // GruClock: boot-loop detection runs BEFORE the configuration is parsed. The RTC counter is updated
+    // before the filesystem is touched, so a crash while mounting it (or anything later) is counted and
+    // leads to rescue mode with /update. The persistent counter (power cycles) lives in LittleFS, never in
+    // the EEPROM sector that holds the Wi-Fi list.
     if (RescueMode::checkBootLoop()) {
         RescueMode::run();
         EspClass::wdtEnable(WDTO_2S);

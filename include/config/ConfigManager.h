@@ -47,6 +47,8 @@ static constexpr size_t MAX_TZ_NAME_LEN = 40;
 static constexpr size_t MAX_NTP_LEN = 63;
 static constexpr size_t MAX_TITLE_LEN = 24;  // UTF-8 bytes
 static constexpr size_t MAX_TOKEN_LEN = 64;
+// GruClock: LittleFS copy of the SecureStorage EEPROM content (not below /web, so never served)
+static constexpr const char* SECURE_BACKUP_PATH = "/nvs.bak";
 
 struct PageStyle {
     uint8_t mode = 0;          // colormath::ColorMode: 0 fixed, 1 seconds gradient, 2 rotating

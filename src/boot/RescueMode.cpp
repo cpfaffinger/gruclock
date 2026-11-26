@@ -22,6 +22,7 @@
 #include <ArduinoJson.h>
 #include <Logger.h>
 #include <Updater.h>
+#include <LittleFS.h>
 #include "boot/SafeUpdate.h"
 
 #include "boot/RescueMode.h"
@@ -61,6 +62,8 @@ static constexpr int REBOOT_DELAY_MS = 500;
 static constexpr uint32_t FLASH_KB_DIV = 1024;
 
 static Webserver* rescueWebserver = nullptr;
+static constexpr unsigned long RESCUE_IDLE_RESTART_MS = 10UL * 60UL * 1000UL;
+static unsigned long s_lastRescueActivityMs = 0;
 
 /**
  * @brief Read boot data from RTC memory
@@ -88,6 +91,65 @@ static auto writeRtcBoot(const RtcBootData& data) -> bool {
  * @brief Inspect RTC memory and increment crash counter.
  *        Returns true if boot loop is detected.
  */
+/*
+ * GruClock: the persistent boot counter lives in a small LittleFS file instead of the EEPROM.
+ *
+ * Before, every boot erased and rewrote the EEPROM sector twice within the first few hundred milliseconds
+ * after power-on (counter + "clean" flag) and twice more once the boot was stable. That sector also holds
+ * the Wi-Fi list and the API token; a power cut or a flickering supply during one of those writes wiped
+ * them. LittleFS writes are copy-on-write and power-loss safe, and losing the counter itself is harmless.
+ */
+static constexpr const char* BOOT_COUNT_PATH = "/bootcount";
+static constexpr const char* LEGACY_COUNT_KEY = "rescue_persistent_crash_count";
+static constexpr const char* LEGACY_CLEAN_KEY = "rescue_last_boot_clean";
+static bool s_fsMounted = false;
+
+static auto mountFsForCounter() -> bool {
+    if (s_fsMounted) {
+        return true;
+    }
+    // never format here: a broken filesystem must reach the normal boot path (or rescue mode) untouched
+    LittleFSConfig cfg;
+    cfg.setAutoFormat(false);
+    LittleFS.setConfig(cfg);
+    s_fsMounted = LittleFS.begin();
+    if (!s_fsMounted) {
+        cfg.setAutoFormat(true);  // restore the default for the regular mount in setup()
+        LittleFS.setConfig(cfg);
+    }
+    return s_fsMounted;
+}
+
+static auto readPersistentCount() -> uint32_t {
+    if (!mountFsForCounter()) {
+        return 0;
+    }
+    File file = LittleFS.open(BOOT_COUNT_PATH, "r");
+    if (!file) {
+        return 0;
+    }
+    const long value = file.readString().toInt();
+    file.close();
+    return value > 0 ? static_cast<uint32_t>(value) : 0;
+}
+
+static auto writePersistentCount(uint32_t count) -> bool {
+    if (!mountFsForCounter()) {
+        return false;
+    }
+    if (count == 0) {
+        return !LittleFS.exists(BOOT_COUNT_PATH) || LittleFS.remove(BOOT_COUNT_PATH);
+    }
+    File file = LittleFS.open(BOOT_COUNT_PATH, "w");
+    if (!file) {
+        return false;
+    }
+    const String value(count);
+    const bool writeOk = file.print(value) == value.length();
+    file.close();
+    return writeOk;
+}
+
 auto RescueMode::checkBootLoop() -> bool {
     RtcBootData data{};
 
@@ -97,20 +159,7 @@ auto RescueMode::checkBootLoop() -> bool {
              data.magic, data.crashCount);
     Logger::info(logBuf.data(), "RescueMode");
 
-    String persistentStr = configManager.secure.get("rescue_persistent_crash_count", "0");
-    auto persistentCount = static_cast<uint32_t>(persistentStr.toInt());
-
-    persistentCount++;
-    bool putOk = configManager.secure.put("rescue_persistent_crash_count", String(persistentCount).c_str());
-    if (!putOk) {
-        Logger::warn("Failed to persist rescue_persistent_crash_count", "RescueMode");
-    } else {
-        Logger::info((String("Persistent boot counter incremented to ") + String(persistentCount)).c_str(),
-                     "RescueMode");
-    }
-
-    configManager.secure.put("rescue_last_boot_clean", "0");
-
+    // GruClock: first the RTC counter (no flash access), so a crash while mounting LittleFS is counted too
     if (!readOk || data.magic != RTC_MAGIC) {
         data.magic = RTC_MAGIC;
         data.crashCount = 1;
@@ -133,6 +182,15 @@ auto RescueMode::checkBootLoop() -> bool {
         return true;
     }
 
+    // persistent counter (survives power cycles): "pull the plug three times" also leads to rescue mode
+    const uint32_t persistentCount = readPersistentCount() + 1;
+    if (writePersistentCount(persistentCount)) {
+        Logger::info((String("Persistent boot counter incremented to ") + String(persistentCount)).c_str(),
+                     "RescueMode");
+    } else {
+        Logger::warn("Failed to persist the boot counter (LittleFS unavailable)", "RescueMode");
+    }
+
     if (persistentCount >= BOOT_LOOP_THRESHOLD) {
         _active = true;
         Logger::warn("Boot loop detected (persistent counter), entering rescue mode", "RescueMode");
@@ -153,8 +211,12 @@ auto RescueMode::markBootStable() -> void {
     data.crashCount = 0;
     writeRtcBoot(data);
 
-    configManager.secure.put("rescue_persistent_crash_count", "0");
-    configManager.secure.put("rescue_last_boot_clean", "1");
+    writePersistentCount(0);
+
+    // GruClock: one-time cleanup of the counters older versions kept in the EEPROM (single commit)
+    if (configManager.secure.has(LEGACY_COUNT_KEY) || configManager.secure.has(LEGACY_CLEAN_KEY)) {
+        configManager.secure.remove({LEGACY_COUNT_KEY, LEGACY_CLEAN_KEY});
+    }
 
     Logger::info("Boot stable, crash counter reset (RTC + persistent)", "RescueMode");
 }
@@ -178,8 +240,14 @@ auto RescueMode::run() -> void {
     // brings the device back here after BOOT_LOOP_THRESHOLD failed boots.
     markBootStable();
 
+    // GruClock: keep the LittleFS copy of the secure storage current (e.g. token reset below)
+    if (s_fsMounted) {
+        configManager.secure.enableBackup(SECURE_BACKUP_PATH);
+    }
+
     DisplayManager::begin();
 
+    ESP8266WiFiClass::persistent(false);  // GruClock: no SDK flash writes for the temporary rescue AP
     WiFi.mode(WIFI_AP);
     WiFi.softAP(AP_SSID, AP_PASSWORD);
     delay(RESCUE_AP_DELAY_MS);
@@ -198,15 +266,31 @@ auto RescueMode::run() -> void {
     // mode can always be left without curl or the API.
     safeupdate::registerPage(rescueWebserver->raw(), "/update");
 
+    s_lastRescueActivityMs = millis();
     Logger::info("Rescue mode ready", "RescueMode");
 }
 
 /**
  * @brief Rescue mode main loop – handles web requests only
+ *
+ * GruClock: rescue mode is left automatically after RESCUE_IDLE_RESTART_MS without anybody connected to the
+ * rescue access point. A few quick power cuts in the night (power returning with bounces, fuse reset) count
+ * as "boot loop" and used to leave the clock in rescue mode, i.e. without its Wi-Fi, until someone came
+ * along and restarted it. The counters are already reset in run(), so the restart boots normally; a real
+ * crash loop simply comes back here after BOOT_LOOP_THRESHOLD failed boots.
  */
 auto RescueMode::loop() -> void {
     if (rescueWebserver != nullptr) {
         rescueWebserver->handleClient();
+    }
+
+    const unsigned long now = millis();
+    if (WiFi.softAPgetStationNum() > 0 || safeupdate::active()) {
+        s_lastRescueActivityMs = now;
+    } else if (now - s_lastRescueActivityMs >= RESCUE_IDLE_RESTART_MS) {
+        Logger::warn("Rescue mode idle, restarting into normal mode", "RescueMode");
+        delay(REBOOT_DELAY_MS);
+        ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
     }
 
     ESP.wdtFeed();  // NOLINT(readability-static-accessed-through-instance)
@@ -328,9 +412,9 @@ static void handleRescueStatus() {
     const uint32_t rtcBootCounter = (readRtcBoot(data) && data.magic == RTC_MAGIC) ? data.crashCount : 0;
     doc["boot_counter_rtc"] = rtcBootCounter;
 
-    String persistentStr = configManager.secure.get("rescue_persistent_crash_count", "0");
-    doc["boot_counter_persistent"] = persistentStr.toInt();
-    doc["last_boot_clean"] = configManager.secure.get("rescue_last_boot_clean", "1");
+    const uint32_t persistentCount = readPersistentCount();
+    doc["boot_counter_persistent"] = persistentCount;
+    doc["last_boot_clean"] = persistentCount == 0 ? "1" : "0";
 
     String json;
     serializeJson(doc, json);
@@ -491,9 +575,8 @@ static void handleRescueReset() {
     data.crashCount = 0;
     writeRtcBoot(data);
 
-    // Reset persistent storage
-    configManager.secure.put("rescue_persistent_crash_count", "0");
-    configManager.secure.put("rescue_last_boot_clean", "1");
+    // Reset persistent counter (LittleFS)
+    writePersistentCount(0);
 
     doc["status"] = "ok";
     doc["message"] = "Rescue counters reset";

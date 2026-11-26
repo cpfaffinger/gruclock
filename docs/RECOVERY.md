@@ -10,6 +10,8 @@ Stürzt die Firmware **dreimal hintereinander** ab, bevor sie stabil läuft, sta
 - Nach dem Update startet die Uhr normal.
 
 > Auch dreimal schnell hintereinander den Stecker ziehen (jeweils bevor alle Seiten einmal angezeigt wurden) führt in den Rettungsmodus. Ein normaler Neustart beendet ihn wieder.
+>
+> Ist 10 Minuten lang niemand mit dem WLAN `GeekMagic` verbunden, startet die Uhr von selbst normal neu. So bleibt sie nach Stromschwankungen in der Nacht nicht im Rettungsmodus hängen. Liegt wirklich ein Absturz vor, landet sie nach drei Fehlstarts wieder hier.
 
 ## 2. Zu einer älteren GruClock-Version zurück
 

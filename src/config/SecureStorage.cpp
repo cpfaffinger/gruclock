@@ -18,7 +18,10 @@
  */
 
 #include <array>
+#include <memory>
+#include <vector>
 #include <EEPROM.h>
+#include <LittleFS.h>
 #include <Logger.h>
 #include <ESP8266WiFi.h>
 #include <user_interface.h>
@@ -32,6 +35,7 @@ static constexpr uint8_t LEN_HIGH_IDX = 4;
 static constexpr uint8_t LEN_LOW_IDX = 5;
 static constexpr uint8_t LEN_MASK = 0xFF;
 static constexpr size_t KEY_LEN = 32;
+static constexpr size_t HEADER_SIZE = 6;  // 4 bytes magic + 2 bytes length
 
 static String kvSalt;
 
@@ -66,6 +70,11 @@ SecureStorage::SecureStorage(size_t eepromSize) : _eepromSize(eepromSize), _doc(
 /**
  * @brief Initialize the EEPROM-backed NVS and load any existing data
  *
+ * GruClock: if the stored data cannot be read, the EEPROM is NOT overwritten with an empty document any more.
+ * The ESP8266 EEPROM is one flash sector that is erased and rewritten on every commit; a power cut during
+ * that window leaves it empty or corrupt. Writing an empty document right away destroyed whatever was
+ * left and made the Wi-Fi list unrecoverable. Now the storage starts empty in RAM, remembers that the load
+ * failed, and ConfigManager restores the content from the LittleFS backup (see restoreFromBackup()).
  *
  * @return true on success false on failure
  */
@@ -75,15 +84,9 @@ auto SecureStorage::begin() -> bool {
     EEPROM.begin(static_cast<int>(_eepromSize));
 
     if (!loadToMemory()) {
-        Logger::warn("No existing NVS data found, initializing new storage", "SecureStorage");
+        Logger::warn("No readable NVS data found, starting with empty storage", "SecureStorage");
         _doc.clear();
-
-        if (!flushToEEPROM()) {
-            Logger::error("Failed to initialize NVS in EEPROM", "SecureStorage");
-            _ready = false;
-
-            return false;
-        }
+        _loadFailed = true;
     }
 
     _ready = true;
@@ -92,70 +95,100 @@ auto SecureStorage::begin() -> bool {
 }
 
 /**
- * @brief Load existing NVS data from EEPROM into the in-memory JSON document
+ * @brief Decode an NVS image (4 bytes magic + 2 bytes length + XOR-obfuscated JSON) into a document
  *
- * The EEPROM layout is:
- *
- * - bytes 0..3: magic ('N','V','S','x'), x represents version
- *
- * - bytes 4..5: payload length (big-endian)
- *
- * - bytes 6..(6+len-1): JSON payload
- *
- * @return true on success false on failure
+ * @param image Pointer to the image
+ * @param size Number of bytes available in the image
+ * @param out Target document
+ * @return true if the image was valid and parsed
  */
-auto const SecureStorage::loadToMemory() -> bool {
-    // 2 bytes length + 4 bytes magic
-    const size_t headerSize = 6;
-
-    if (_eepromSize <= headerSize) {
+auto SecureStorage::decodeImage(const uint8_t* image, size_t size, JsonDocument& out) -> bool {
+    if (size <= HEADER_SIZE) {
         return false;
     }
 
-    for (size_t i = 0; i < 4; ++i) {
-        if (EEPROM.read((int)i) != NVS_MAGIC[i]) {
-            Logger::warn("NVS magic not found in EEPROM", "SecureStorage");
-
+    for (size_t i = 0; i < NVS_MAGIC.size(); ++i) {
+        if (image[i] != NVS_MAGIC[i]) {
+            Logger::warn("NVS magic not found", "SecureStorage");
             return false;
         }
     }
 
-    uint16_t len = (static_cast<uint16_t>(EEPROM.read(LEN_HIGH_IDX)) << LEN_SHIFT) |
-                   static_cast<uint16_t>(EEPROM.read(LEN_LOW_IDX));
-    size_t payloadMax = _eepromSize - headerSize;
+    const uint16_t len = (static_cast<uint16_t>(image[LEN_HIGH_IDX]) << LEN_SHIFT) |
+                         static_cast<uint16_t>(image[LEN_LOW_IDX]);
 
-    if (len == 0 || len > payloadMax) {
-        Logger::warn("Invalid NVS length in EEPROM", "SecureStorage");
-
+    if (len == 0 || len > size - HEADER_SIZE) {
+        Logger::warn("Invalid NVS length", "SecureStorage");
         return false;
     }
 
-    char* buf = new char[len + 1];
-    for (uint16_t i = 0; i < len; ++i) {
-        buf[i] = static_cast<char>(EEPROM.read(static_cast<int>(headerSize + i)));
-    }
-
-    buf[len] = '\0';
-
-    // De-obfuscate using derived key
+    std::unique_ptr<char[]> buf(new char[len + 1]);
     std::array<uint8_t, KEY_LEN> key;
     deriveKey(key.data());
     for (uint16_t i = 0; i < len; ++i) {
-        buf[i] ^= key[static_cast<size_t>(i) % KEY_LEN];
+        buf[i] = static_cast<char>(image[HEADER_SIZE + i] ^ key[static_cast<size_t>(i) % KEY_LEN]);
     }
+    buf[len] = '\0';
 
-    DeserializationError err = deserializeJson(_doc, buf);
-
-    if (err) {
+    DeserializationError err = deserializeJson(out, buf.get());
+    if (err || !out.is<JsonObject>()) {
         Logger::warn(String("Failed to parse NVS JSON: " + String(err.c_str())).c_str(), "SecureStorage");
-        _doc.clear();
-
-        delete[] buf;
-
+        out.clear();
         return false;
     }
 
-    delete[] buf;
+    return true;
+}
+
+/**
+ * @brief Serialize the in-memory document into an NVS image (header + obfuscated JSON)
+ *
+ * @param image Output buffer
+ * @return true if the document fits into the EEPROM
+ */
+auto SecureStorage::encodeImage(std::vector<uint8_t>& image) const -> bool {
+    const size_t payloadMax = _eepromSize - HEADER_SIZE;
+
+    String out;
+    out.reserve(static_cast<int>(payloadMax));
+    const size_t written = serializeJson(_doc, out);
+
+    if (written == 0 || written > payloadMax) {
+        Logger::error("Serialized NVS too large for EEPROM", "SecureStorage");
+        return false;
+    }
+
+    const auto len = static_cast<uint16_t>(written);
+    image.assign(HEADER_SIZE + len, 0);
+    for (size_t i = 0; i < NVS_MAGIC.size(); ++i) {
+        image[i] = NVS_MAGIC[i];
+    }
+    image[LEN_HIGH_IDX] = static_cast<uint8_t>((len >> LEN_SHIFT) & LEN_MASK);
+    image[LEN_LOW_IDX] = static_cast<uint8_t>(len & LEN_MASK);
+
+    std::array<uint8_t, KEY_LEN> key;
+    deriveKey(key.data());
+    for (uint16_t i = 0; i < len; ++i) {
+        image[HEADER_SIZE + i] = static_cast<uint8_t>(out.charAt(i)) ^ key[static_cast<size_t>(i) % KEY_LEN];
+    }
+
+    return true;
+}
+
+/**
+ * @brief Load and de-obfuscate the EEPROM content into memory
+ *
+ * @return true if valid data was loaded
+ */
+auto SecureStorage::loadToMemory() -> bool {  // NOLINT(readability-make-member-function-const) fills _doc
+    if (_eepromSize <= HEADER_SIZE) {
+        return false;
+    }
+
+    if (!decodeImage(EEPROM.getConstDataPtr(), _eepromSize, _doc)) {
+        _doc.clear();
+        return false;
+    }
 
     Logger::info("NVS data loaded from EEPROM", "SecureStorage");
 
@@ -163,57 +196,142 @@ auto const SecureStorage::loadToMemory() -> bool {
 }
 
 /**
- * @brief Flush the in-memory JSON document to EEPROM
+ * @brief Write the in-memory document to the EEPROM (and the LittleFS backup when enabled)
  *
- * @return true on success false on failure
+ * The EEPROM sector is only erased and rewritten when the content really changed.
  */
-auto const SecureStorage::flushToEEPROM() -> bool {
-    const size_t headerSize = 6;
-    size_t payloadMax = _eepromSize - headerSize;
-
-    String out;
-    out.reserve(static_cast<int>(payloadMax));
-    size_t written = serializeJson(_doc, out);
-
-    if (written == 0 || written > payloadMax) {
-        Logger::error("Serialized NVS too large for EEPROM", "SecureStorage");
-
+auto SecureStorage::flushToEEPROM() -> bool {
+    std::vector<uint8_t> image;
+    if (!encodeImage(image)) {
         return false;
     }
 
-    for (size_t i = 0; i < 4; ++i) {
-        EEPROM.write(static_cast<int>(i), NVS_MAGIC[i]);
+    bool changed = false;
+    for (size_t i = 0; i < image.size(); ++i) {
+        if (EEPROM.read(static_cast<int>(i)) != image[i]) {
+            changed = true;
+            EEPROM.write(static_cast<int>(i), image[i]);
+        }
     }
 
-    auto len = static_cast<uint16_t>(written);
-    EEPROM.write(LEN_HIGH_IDX, static_cast<uint8_t>((len >> LEN_SHIFT) & LEN_MASK));
-    EEPROM.write(LEN_LOW_IDX, static_cast<uint8_t>(len & LEN_MASK));
-
-    // Obfuscate using derived key
-    std::array<uint8_t, KEY_LEN> key;
-    deriveKey(key.data());
-    for (uint16_t i = 0; i < len; ++i) {
-        uint8_t obfuscatedString = out.charAt(i) ^ key[static_cast<size_t>(i) % KEY_LEN];
-        EEPROM.write(static_cast<int>(headerSize + i), obfuscatedString);
+    if (changed) {
+        if (!EEPROM.commit()) {
+            Logger::error("EEPROM commit failed", "SecureStorage");
+            return false;
+        }
+        Logger::info(("NVS commit success size " + String(image.size() - HEADER_SIZE)).c_str(), "SecureStorage");
+        _loadFailed = false;  // the EEPROM holds valid data again
     }
 
-    if (!EEPROM.commit()) {
-        Logger::error("EEPROM commit failed", "SecureStorage");
-
-        return false;
+    if (_backupPath != nullptr && (changed || !LittleFS.exists(_backupPath))) {
+        writeBackup(image);
     }
-
-    Logger::info(("NVS commit success size " + String(written)).c_str(), "SecureStorage");
 
     return true;
 }
 
 /**
- * @brief Store a key/value pair in the secure NVS
+ * @brief Atomically write the NVS image to the LittleFS backup file (write temp file, then rename)
+ */
+auto SecureStorage::writeBackup(const std::vector<uint8_t>& image) -> bool {
+    if (_backupPath == nullptr) {
+        return false;
+    }
+
+    const String tmpPath = String(_backupPath) + ".tmp";
+    File file = LittleFS.open(tmpPath, "w");  // fails while LittleFS is unmounted (e.g. during an FS update)
+    if (!file) {
+        Logger::warn("Could not write NVS backup", "SecureStorage");
+        return false;
+    }
+    const size_t written = file.write(image.data(), image.size());
+    file.close();
+
+    if (written != image.size() || !LittleFS.rename(tmpPath, _backupPath)) {
+        LittleFS.remove(tmpPath);
+        Logger::warn("Could not write NVS backup", "SecureStorage");
+        return false;
+    }
+
+    Logger::info("NVS backup updated", "SecureStorage");
+    return true;
+}
+
+auto SecureStorage::enableBackup(const char* path) -> void { _backupPath = path; }
+
+auto SecureStorage::syncBackup() -> bool {
+    if (!_ready && !begin()) {
+        return false;
+    }
+    if (_backupPath == nullptr || _loadFailed) {
+        return false;  // never replace a good backup with the content of an unreadable EEPROM
+    }
+    return flushToEEPROM();  // EEPROM unchanged -> only (re)writes the backup if it is missing
+}
+
+/**
+ * @brief Restore keys from the LittleFS backup after the EEPROM content was lost
  *
- * @param key The key to set
- * @param value The string value to store
- * @return true on success false otherwise
+ * Only runs when the EEPROM could not be read at boot. Keys that exist in RAM (written since boot) win,
+ * keys only present in the backup are taken over. The result is written back to the EEPROM in one commit.
+ *
+ * @return true if at least one key was restored
+ */
+auto SecureStorage::restoreFromBackup() -> bool {
+    if (!_ready && !begin()) {
+        return false;
+    }
+    if (!_loadFailed || _backupPath == nullptr) {
+        return false;
+    }
+
+    File file = LittleFS.open(_backupPath, "r");
+    if (!file) {
+        Logger::warn("EEPROM data lost and no NVS backup available", "SecureStorage");
+        return false;
+    }
+    const size_t size = file.size();
+    if (size <= HEADER_SIZE || size > _eepromSize) {
+        file.close();
+        Logger::warn("NVS backup has an invalid size", "SecureStorage");
+        return false;
+    }
+    std::vector<uint8_t> image(size);
+    const size_t got = file.read(image.data(), size);
+    file.close();
+
+    JsonDocument backup;
+    if (got != size || !decodeImage(image.data(), size, backup)) {
+        Logger::warn("NVS backup is unreadable", "SecureStorage");
+        return false;
+    }
+
+    size_t restored = 0;
+    for (JsonPairConst kv : backup.as<JsonObjectConst>()) {
+        if (_doc[kv.key()].isNull()) {
+            _doc[kv.key()] = kv.value();
+            ++restored;
+        }
+    }
+    if (restored == 0) {
+        return false;
+    }
+
+    if (!flushToEEPROM()) {
+        Logger::error("Restored NVS data could not be written to the EEPROM", "SecureStorage");
+        // keep the restored values in RAM: the device can still connect until the next reboot
+    }
+    _loadFailed = false;
+    Logger::warn(("NVS data restored from backup (" + String(restored) + " keys)").c_str(), "SecureStorage");
+    return true;
+}
+
+/**
+ * @brief Store a key/value pair and persist to EEPROM
+ *
+ * @param key The key to store
+ * @param value The value to store
+ * @return true on success false on failure
  */
 auto SecureStorage::put(const char* key, const char* value) -> bool {
     if (!_ready) {
@@ -224,7 +342,7 @@ auto SecureStorage::put(const char* key, const char* value) -> bool {
     }
 
     // GruClock: keep the in-memory document in sync with the EEPROM. If the new value does not fit, restore
-    // the previous one; otherwise every later put() (token, Wi-Fi, rescue counters) would fail until reboot.
+    // the previous one; otherwise every later put() (token, Wi-Fi) would fail until reboot.
     const bool hadKey = !_doc[key].isNull();
     const String previous = hadKey ? String(static_cast<const char*>(_doc[key] | "")) : String();
     _doc[key] = value;
@@ -241,31 +359,47 @@ auto SecureStorage::put(const char* key, const char* value) -> bool {
 }
 
 /**
- * @brief Remove a key from the NVS store
+ * @brief Remove a key from storage and persist
  *
  * @param key The key to remove
- *
- * @return true on success false otherwise
+ * @return true on success false on failure
  */
-auto SecureStorage::remove(const char* key) -> bool {
+auto SecureStorage::remove(const char* key) -> bool { return remove({key}); }
+
+/**
+ * @brief Remove several keys with a single EEPROM commit
+ */
+auto SecureStorage::remove(std::initializer_list<const char*> keys) -> bool {
     if (!_ready) {
         if (!begin()) {
             return false;
         }
     }
 
-    _doc.remove(key);
+    bool any = false;
+    for (const char* key : keys) {
+        if (!_doc[key].isNull()) {
+            _doc.remove(key);
+            any = true;
+        }
+    }
 
-    return flushToEEPROM();
+    return !any || flushToEEPROM();
+}
+
+auto SecureStorage::has(const char* key) -> bool {
+    if (!_ready && !begin()) {
+        return false;
+    }
+    return !_doc[key].isNull();
 }
 
 /**
- * @brief Retrieve a string value from NVS
+ * @brief Retrieve a value from storage
  *
- * @param key The key to read
- * @param defaultValue Value to return if key missing (optional)
- *
- * @return String containing the stored value or default
+ * @param key The key to retrieve
+ * @param defaultValue The default value to return if key is not found
+ * @return The value associated with the key, or defaultValue if not found
  */
 auto SecureStorage::get(const char* key, const char* defaultValue) -> String {
     if (!_ready) {

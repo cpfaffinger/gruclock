@@ -22,6 +22,8 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <initializer_list>
+#include <vector>
 
 class SecureStorage {
    public:
@@ -29,17 +31,35 @@ class SecureStorage {
     bool begin();
     bool put(const char* key, const char* value);
     bool remove(const char* key);
+    // Removes several keys with a single EEPROM commit.
+    bool remove(std::initializer_list<const char*> keys);
+    bool has(const char* key);
     String get(const char* key, const char* defaultValue = nullptr);
 
     // Set the public salt (should be called before begin())
     static void setSalt(const String& salt);
 
+    // GruClock: mirror of the EEPROM content in a LittleFS file (call once LittleFS is mounted).
+    // Every change of the EEPROM content is written to the backup as well.
+    void enableBackup(const char* path);
+    // Writes the backup if it is missing (never while the EEPROM content is unreadable).
+    bool syncBackup();
+    // If the EEPROM could not be read at boot, take the missing keys over from the backup.
+    bool restoreFromBackup();
+    // True while the EEPROM content could not be read at boot and nothing valid was written since.
+    bool loadFailed() const { return _loadFailed; }
+
    private:
     size_t _eepromSize;
     bool loadToMemory();
     bool flushToEEPROM();
+    bool encodeImage(std::vector<uint8_t>& image) const;
+    static bool decodeImage(const uint8_t* image, size_t size, JsonDocument& out);
+    bool writeBackup(const std::vector<uint8_t>& image);
     JsonDocument _doc;
     bool _ready = false;
+    bool _loadFailed = false;
+    const char* _backupPath = nullptr;
 };
 
 #endif  // SECURE_STORAGE_H
