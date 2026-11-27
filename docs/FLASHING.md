@@ -56,9 +56,12 @@ Die Original-Firmware selbst gibt es jederzeit beim Hersteller: [GeekMagicClock/
 
 > ⚠️ Die Uhr während eines Updates **nicht vom Strom trennen**. Nach „Update Success“ noch 30 Sekunden warten.
 
-Das Display zeigt danach den Startbildschirm der Firmware mit **`IP: 192.168.4.1`** und drei Farbquadraten. Die Uhr hat jetzt ihr **eigenes WLAN „GeekMagic“** geöffnet, weil sie dein Heim-WLAN noch nicht kennt.
+GruClock übernimmt beim ersten Start das WLAN, das die Original-Firmware gespeichert hatte. Das Display zeigt kurz den Startbildschirm mit der IP-Adresse, meist dieselbe wie vorher. Die Uhr bleibt also in deinem WLAN:
 
-## Schritt 5: Mit dem WLAN der Uhr verbinden
+- **IP aus deinem Heimnetz** (z. B. `192.168.0.123`): Schritt 5 und 7 überspringen, in Schritt 6 statt `192.168.4.1` diese IP verwenden.
+- **`IP: 192.168.4.1`**: Die Uhr kommt nicht in dein WLAN (z. B. falsches Passwort oder 5-GHz-Netz) und hat ihr **eigenes WLAN „GeekMagic“** geöffnet. Dann weiter mit Schritt 5.
+
+## Schritt 5: Mit dem WLAN der Uhr verbinden (nur bei `IP: 192.168.4.1`)
 
 1. Am PC oder Handy das WLAN **`GeekMagic`** auswählen.
 2. Passwort: **`$str0ngPa$$w0rd`**
@@ -66,14 +69,14 @@ Das Display zeigt danach den Startbildschirm der Firmware mit **`IP: 192.168.4.1
 
 ## Schritt 6: Dateisystem hochladen
 
-1. **`http://192.168.4.1/update`** öffnen. Das ist jetzt die Update-Seite von GruClock: „GruClock Update“.
+1. **`http://<IP-der-Uhr>/update`** öffnen (bzw. **`http://192.168.4.1/update`**, wenn die Uhr ihr eigenes WLAN geöffnet hat). Das ist jetzt die Update-Seite von GruClock: „GruClock Update“.
 2. Im unteren Bereich **Dateisystem** die Datei **`gruclock-<version>-littlefs.bin`** auswählen.
 3. **Dateisystem aktualisieren** klicken.
 4. Etwa **eine Minute** warten, bis „Update Success! Rebooting...“ erscheint. Dabei den Browser-Tab nicht wechseln.
 
 > `http://192.168.4.1/` zeigt **vor** diesem Schritt nur „Not found“. Das ist normal: Das Web-Interface steckt im Dateisystem.
 
-## Schritt 7: Heim-WLAN eintragen
+## Schritt 7: Heim-WLAN eintragen (nur bei `IP: 192.168.4.1`)
 
 1. **`http://192.168.4.1/`** öffnen, es erscheint das GruClock-Web-Interface.
 2. **WiFi** öffnen.

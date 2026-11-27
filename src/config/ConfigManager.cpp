@@ -257,6 +257,18 @@ auto ConfigManager::load() -> bool {
     String api_token = doc["api_token"] | "";
     String ntp_server_cfg = doc["ntp_server"] | "";
 
+    // GruClock: the original GeekMagic firmware keeps its Wi-Fi in this same file as {"a": ssid, "p": password}.
+    // Right after the first OTA from stock the stock filesystem is still in place, so take that network over:
+    // the clock then joins the same Wi-Fi again instead of opening its own access point, and the filesystem
+    // image can be uploaded over the home network. save() below rewrites the file without the stock keys.
+    if (ssid.length() == 0 && doc["a"].is<const char*>()) {
+        ssid = doc["a"] | "";
+        password = doc["p"] | "";
+        if (ssid.length() != 0) {
+            Logger::info("Taking over the Wi-Fi network of the original firmware", "ConfigManager");
+        }
+    }
+
     this->lcd_rotation = doc["lcd_rotation"] | lcd_rotation;
 
     // GruClock: always load NTP/time zone/page/countdown settings (upstream only read ntp_server

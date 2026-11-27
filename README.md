@@ -43,8 +43,8 @@ Die ausführliche Anleitung für Einsteiger mit allen Schritten und Problemlösu
 
 1. Die beiden Dateien aus dem neuesten [Release](../../releases/latest) herunterladen: `gruclock-…-firmware.bin` und `gruclock-…-littlefs.bin`
 2. Im Browser `http://<IP-der-Uhr>/update` öffnen (die Update-Seite der Original-Firmware) → **Firmware** → `…-firmware.bin` → *Update*
-3. Mit dem WLAN **`GeekMagic`** verbinden (Passwort `$str0ngPa$$w0rd`), `http://192.168.4.1/update` öffnen → **Dateisystem** → `…-littlefs.bin`
-4. `http://192.168.4.1/` → **WiFi** → dein Heim-WLAN (2,4 GHz) eintragen → fertig
+3. Die Uhr übernimmt das WLAN der Original-Firmware und zeigt beim Start ihre IP. `http://<IP-der-Uhr>/update` öffnen → **Dateisystem** → `…-littlefs.bin` → fertig
+4. Nur falls auf dem Display `IP: 192.168.4.1` steht (WLAN nicht erreichbar): mit dem WLAN **`GeekMagic`** verbinden (Passwort `$str0ngPa$$w0rd`), Schritt 3 mit `http://192.168.4.1/update` ausführen, dann `http://192.168.4.1/` → **WiFi** → dein Heim-WLAN (2,4 GHz) eintragen
 
 ## Zugangsdaten (alle bewusst öffentlich)
 
