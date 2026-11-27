@@ -34,6 +34,7 @@
 #include "boot/SafeUpdate.h"
 #include "clock/ClockPages.h"
 #include "dashboard/DashboardManager.h"
+#include "callhome/CallHome.h"
 #include <array>
 
 #ifndef METRICS_URL
@@ -197,6 +198,9 @@ void setup() {
     // GruClock: the three pages start after the startup screen (IP) has been visible for a few seconds
     ClockPages::begin();
 
+    // GruClock: optional reporting to a call-home portal (off until a URL is set on the clock)
+    callhome::begin();
+
     if (METRICS_ENDPOINT[0] != '\0' && WiFiManager::isConnected() && !wifiManager->isApMode()) {
         DashboardManager::begin(METRICS_ENDPOINT);
     }
@@ -236,6 +240,7 @@ void loop() {
 
     DisplayManager::update();
     ClockPages::loop();
+    callhome::loop();
 
     if (METRICS_ENDPOINT[0] != '\0' && wifiManager != nullptr && WiFiManager::isConnected() &&
         !wifiManager->isApMode()) {

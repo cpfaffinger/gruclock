@@ -55,6 +55,7 @@ static auto loadClockSettings(JsonDocument& doc, ConfigManager& cfg) -> void {
     copyIfValid(doc, "tz_name", cfg.tz_name, MAX_TZ_NAME_LEN, true);
     copyIfValid(doc, "countdown_target", cfg.countdown_target, MAX_TZ_LEN, true);
     copyIfValid(doc, "countdown_title", cfg.countdown_title, MAX_TITLE_LEN, true);
+    copyIfValid(doc, "callhome_url", cfg.callhome_url, MAX_CALLHOME_URL_LEN, true);
 
     if (doc["page_seconds"].is<int>()) {
         const int seconds = doc["page_seconds"];
@@ -442,6 +443,7 @@ auto ConfigManager::save() -> bool {
     doc["pages"] = pages_mask;
     doc["countdown_target"] = countdown_target.c_str();
     doc["countdown_title"] = countdown_title.c_str();
+    doc["callhome_url"] = callhome_url.c_str();
     doc["api_auth"] = api_auth_enabled;
 
     if (serializeJson(doc, file) == 0) {

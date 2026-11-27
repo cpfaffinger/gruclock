@@ -25,6 +25,7 @@
 char* Logger::_logBuffer = nullptr;
 size_t Logger::_head = 0;
 size_t Logger::_count = 0;
+uint32_t Logger::_total = 0;
 
 void Logger::ensureBufferAllocated() {
     if (_logBuffer != nullptr) {
@@ -125,6 +126,22 @@ void Logger::addToBuffer(const char* entry) {
     if (_count < LOG_BUFFER_MAX_ENTRIES) {
         _count++;
     }
+    _total++;
+}
+
+uint32_t Logger::getTotalCount() { return _total; }
+
+/**
+ * @brief Get a buffered entry by its sequence number
+ *
+ * @return the entry, or nullptr if it was already overwritten or does not exist yet
+ */
+const char* Logger::getEntryBySeq(uint32_t seq) {
+    const uint32_t first = _total - static_cast<uint32_t>(_count);
+    if (seq < first || seq >= _total) {
+        return nullptr;
+    }
+    return getLogEntry(static_cast<size_t>(seq - first));
 }
 
 /**

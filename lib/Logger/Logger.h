@@ -41,6 +41,10 @@ class Logger {
     static size_t getLogCount();
     static const char* getLogEntry(size_t index);
     static void clearLogs();
+    // GruClock: sequence numbers for streaming (call-home). Every buffered line gets the next number;
+    // lines in the buffer have the numbers [getTotalCount() - getLogCount(), getTotalCount()).
+    static uint32_t getTotalCount();
+    static const char* getEntryBySeq(uint32_t seq);
 
    private:
     static void printTime();
@@ -51,6 +55,7 @@ class Logger {
     static char* _logBuffer;
     static size_t _head;
     static size_t _count;
+    static uint32_t _total;
 };
 
 #endif  // LOGGER_H

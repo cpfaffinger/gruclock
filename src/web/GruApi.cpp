@@ -10,6 +10,8 @@
  *  POST /api/v1/wifi/networks     replace the list; an entry without "password" keeps the saved one
  *  GET  /api/v1/auth              {"enabled":bool,"token_set":bool}
  *  POST /api/v1/auth              {"enabled":bool}; enabling needs a set token sent as Bearer header
+ *  GET  /api/v1/callhome          call-home status (portal URL, device id, last result)
+ *  POST /api/v1/callhome          {"url":"https://..."} set the portal URL, "" switches call-home off
  */
 
 // GruClock: display layout coordinates, bit masks, RGB565 values and ArduinoJson key access are clearer
@@ -29,6 +31,7 @@
 #include "clock/TimeMath.h"
 #include "clock/ColorMath.h"
 #include "wireless/WiFiManager.h"
+#include "callhome/CallHome.h"
 
 extern ConfigManager configManager;
 extern NTPClient* ntpClient;
@@ -533,6 +536,53 @@ void handleAuthSet(Webserver* ws) {
     handleAuthGet(ws);
 }
 
+// ---------------- call-home ----------------
+
+void handleCallHomeGet(Webserver* ws) {
+    if (!requireBearerToken(ws)) {
+        return;
+    }
+    JsonDocument doc;
+    callhome::fillStatus(doc);
+    sendJson(ws, HTTP_OK, doc);
+}
+
+void handleCallHomeSet(Webserver* ws) {
+    if (!requireBearerToken(ws)) {
+        return;
+    }
+    JsonDocument in;
+    if (!parseBody(ws, in)) {
+        return;
+    }
+    if (!in["url"].is<const char*>()) {
+        sendError(ws, HTTP_BAD_REQUEST, "url: string (empty = off)");
+        return;
+    }
+    String url = in["url"].as<const char*>();
+    url.trim();
+    while (url.endsWith("/")) {
+        url.remove(url.length() - 1);
+    }
+    if (!callhome::isValidUrl(url.c_str())) {
+        sendError(ws, HTTP_BAD_REQUEST,
+                  CALLHOME_TLS ? "url: http(s)://host[:port][/path], max 120 characters"
+                               : "url: http://host[:port][/path], max 120 characters (no https in this firmware)");
+        return;
+    }
+    const std::string previous = configManager.callhome_url;
+    configManager.callhome_url = url.c_str();
+    if (!configManager.save()) {
+        configManager.callhome_url = previous;
+        sendError(ws, HTTP_INTERNAL_ERROR, "Failed to save config");
+        return;
+    }
+    Logger::info(url.length() > 0 ? (String("Call-home URL set to ") + url).c_str() : "Call-home switched off",
+                 "GruApi");
+    callhome::requestNow();
+    handleCallHomeGet(ws);
+}
+
 }  // namespace
 
 void registerGruClockApi(Webserver* webserver) {
@@ -546,6 +596,8 @@ void registerGruClockApi(Webserver* webserver) {
     srv.on("/api/v1/wifi/networks", HTTP_POST, [webserver]() { handleWifiNetworksSet(webserver); });
     srv.on("/api/v1/auth", HTTP_GET, [webserver]() { handleAuthGet(webserver); });
     srv.on("/api/v1/auth", HTTP_POST, [webserver]() { handleAuthSet(webserver); });
+    srv.on("/api/v1/callhome", HTTP_GET, [webserver]() { handleCallHomeGet(webserver); });
+    srv.on("/api/v1/callhome", HTTP_POST, [webserver]() { handleCallHomeSet(webserver); });
 }
 
 // NOLINTEND(readability-magic-numbers,readability-identifier-length,modernize-avoid-c-arrays,readability-misplaced-array-index,modernize-use-auto,readability-function-cognitive-complexity,modernize-raw-string-literal)

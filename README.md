@@ -24,6 +24,7 @@
 - **WLAN-Liste:** bis zu 5 Netzwerke mit Priorität; verliert die Uhr das WLAN, verbindet sie sich neu oder öffnet ihr eigenes WLAN
 - **Sichere Updates:** jede hochgeladene Datei wird geprüft, bevor sie aktiviert wird; Rettungsmodus bei Abstürzen; Einstellungen bleiben bei Updates erhalten
 - **System-Log** der letzten 40 Meldungen im Web-Interface
+- **Call-Home (optional):** die Uhr meldet Status, Einstellungen (ohne Passwörter) und ihr Log an ein Portal wie [GruClock-Web](https://github.com/cpfaffinger/GruClock-Web), so behältst du mehrere Uhren im Blick
 
 ## Passt das auf mein Gerät?
 
@@ -71,6 +72,7 @@ Erreichbar unter `http://<IP-der-Uhr>/`. Die IP steht nach jedem Start einige Se
 | **Firmware / FS Update** | Updates hochladen (alternativ `http://<IP>/update`) |
 | **API Token** | optionalen Token-Schutz ein- und ausschalten |
 | **Logs** | die letzten 40 Systemmeldungen, automatisch aktualisiert |
+| **Call-Home** | Portal-Adresse setzen (leer = aus), Status der letzten Meldung |
 
 Die API ist in [docs/API.md](docs/API.md) beschrieben.
 

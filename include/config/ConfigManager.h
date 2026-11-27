@@ -47,6 +47,7 @@ static constexpr size_t MAX_TZ_NAME_LEN = 40;
 static constexpr size_t MAX_NTP_LEN = 63;
 static constexpr size_t MAX_TITLE_LEN = 24;  // UTF-8 bytes
 static constexpr size_t MAX_TOKEN_LEN = 64;
+static constexpr size_t MAX_CALLHOME_URL_LEN = 120;
 // GruClock: LittleFS copy of the SecureStorage EEPROM content (not below /web, so never served)
 static constexpr const char* SECURE_BACKUP_PATH = "/nvs.bak";
 
@@ -118,6 +119,8 @@ class ConfigManager {
     std::string countdown_title = DEFAULT_COUNTDOWN_TITLE;
     // GruClock: API token protection is optional and OFF by default (enable it in the web UI)
     bool api_auth_enabled = false;
+    // GruClock: call-home portal (e.g. "https://gruclock.ogb.net"), empty = off. Stored in /config.json.
+    std::string callhome_url;
     // GruClock: true once load() ran (normal boot). Rescue mode never loads the config, so it must not
     // write the in-RAM defaults back to /config.json.
     bool loadAttempted = false;
