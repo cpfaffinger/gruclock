@@ -419,7 +419,7 @@ void checkIn() {
     Url url;
     if (!parseUrl(configManager.callhome_url.c_str(), url)) {
         s_lastError = "invalid URL";
-        s_nextMs = millis() + MAX_BACKOFF_S * MS_PER_S;
+        s_nextMs = static_cast<uint32_t>(millis()) + MAX_BACKOFF_S * MS_PER_S;
         return;
     }
 
@@ -431,7 +431,7 @@ void checkIn() {
 #endif
     if (heap < minHeap) {
         s_lastError = String("not enough free memory (") + String(heap) + " bytes)";
-        s_nextMs = millis() + LOW_MEMORY_RETRY_S * MS_PER_S;
+        s_nextMs = static_cast<uint32_t>(millis()) + LOW_MEMORY_RETRY_S * MS_PER_S;
         return;
     }
 
