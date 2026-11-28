@@ -74,7 +74,7 @@ Die Uhr kann sich bei einem Portal melden ([GruClock-Web](https://github.com/cpf
 | GET | `/api/v1/callhome` | Status: URL, Geräte-ID, letzte Meldung, Fehler, wartende Log-Zeilen |
 | POST | `/api/v1/callhome` | Portal setzen: `{"url":"http://gruclock.ogb.net"}`, `{"url":""}` schaltet aus |
 
-Die Uhr schickt alle 5 Minuten (bei neuen Log-Zeilen nach 1 Minute) `POST <url>/api/v1/device/checkin` mit Geräte-ID (`gc-` + Chip-ID), einem zufälligen Geräteschlüssel (das Portal bindet ihn bei der ersten Meldung an die ID), Firmware, IP, WLAN-Name und Signal, Laufzeit, Speicher, Neustart-Grund, den Einstellungen **ohne** WLAN-Passwörter und API-Token und den neuen Log-Zeilen.
+Die Uhr schickt alle 15 Minuten (bei Warnungen oder Fehlern im Log nach 1 Minute; das Portal kann beide Werte ändern) `POST <url>/api/v1/device/checkin` mit Geräte-ID (`gc-` + Chip-ID), einem zufälligen Geräteschlüssel (das Portal bindet ihn bei der ersten Meldung an die ID), Firmware, IP, WLAN-Name und Signal, Laufzeit, Speicher, Neustart-Grund, den Einstellungen **ohne** WLAN-Passwörter und API-Token und den neuen Log-Zeilen.
 
 Die Verbindung ist **HTTP**: Eine TLS-Bibliothek (BearSSL) macht die Firmware ~115 KB größer, dann passt kein Update über WLAN mehr neben die laufende Firmware (1 MB Programmbereich). Wer per USB flasht, kann mit `-DCALLHOME_TLS=1` bauen und `https://` verwenden.
 

@@ -39,15 +39,17 @@ constexpr const char* MODEL = "SmallTV-Ultra";
 constexpr uint32_t MS_PER_S = 1000;
 constexpr uint32_t FIRST_DELAY_MS = 20000;  // let Wi-Fi, NTP and the pages settle after boot
 constexpr uint32_t REQUEST_NOW_DELAY_MS = 2000;
-constexpr uint32_t DEFAULT_INTERVAL_S = 300;
-constexpr uint32_t DEFAULT_LOG_INTERVAL_S = 60;
+constexpr uint32_t DEFAULT_INTERVAL_S = 900;  // the portal can change it (free hosting plans: keep the load low)
+constexpr uint32_t DEFAULT_LOG_INTERVAL_S = 60;  // earliest early check-in for warnings/errors
 constexpr uint32_t MIN_INTERVAL_S = 30;
 constexpr uint32_t MAX_INTERVAL_S = 3600;
 constexpr uint32_t MIN_BACKOFF_S = 30;
 constexpr uint32_t MAX_BACKOFF_S = 900;
 constexpr uint32_t LOW_MEMORY_RETRY_S = 60;
 constexpr uint32_t TIMEOUT_MS = 8000;
-constexpr size_t MAX_LINES_PER_REQUEST = 12;
+constexpr size_t MAX_LINES_PER_REQUEST = 20;
+// INFO lines wait for the regular check-in; send earlier when the RAM log buffer is this full (no lines lost)
+constexpr size_t PENDING_LINES_FLUSH = LOG_BUFFER_MAX_ENTRIES * 3 / 4;
 constexpr size_t MAX_RESPONSE_LEN = 768;
 constexpr size_t MAX_HEADER_LINE = 256;
 #if CALLHOME_TLS
@@ -96,6 +98,8 @@ uint32_t s_intervalS = DEFAULT_INTERVAL_S;
 uint32_t s_logIntervalS = DEFAULT_LOG_INTERVAL_S;
 uint32_t s_backoffS = 0;
 uint32_t s_sentSeq = 0;  // next log sequence number to send
+uint32_t s_scannedSeq = 0;  // log lines below this number were checked for warnings/errors
+uint32_t s_urgentEnd = 0;   // 1 + sequence number of the newest warning/error line
 uint32_t s_configHash = 0;
 bool s_configSent = false;
 
@@ -403,6 +407,22 @@ auto post(const Url& url, JsonDocument& payload, int& status, String& body, Stri
     return true;
 }
 
+/** remember whether a not yet sent line is a warning or an error (each line is checked once) */
+void scanForUrgentLines(uint32_t total) {
+    if (total <= s_scannedSeq) {
+        s_scannedSeq = std::min(s_scannedSeq, total);  // buffer cleared
+        return;
+    }
+    const uint32_t oldest = total - static_cast<uint32_t>(Logger::getLogCount());
+    for (uint32_t seq = std::max(s_scannedSeq, oldest); seq < total; ++seq) {
+        const char* line = Logger::getEntryBySeq(seq);
+        if (line != nullptr && (strstr(line, "(WARN)") != nullptr || strstr(line, "(ERROR)") != nullptr)) {
+            s_urgentEnd = seq + 1;
+        }
+    }
+    s_scannedSeq = total;
+}
+
 auto clampInterval(uint32_t value, uint32_t fallback) -> uint32_t {
     if (value == 0) {
         return fallback;
@@ -531,8 +551,12 @@ void loop() {
     }
     const uint32_t now = millis();
     bool due = static_cast<int32_t>(now - s_nextMs) >= 0;
-    // new log lines are sent sooner than the regular check-in, unless we are backing off after an error
-    if (!due && s_backoffS == 0 && s_lastOk && Logger::getTotalCount() > s_sentSeq &&
+    // INFO lines ride along with the regular check-in. Warnings and errors are sent sooner (after the log
+    // interval), and so is a nearly full RAM buffer, unless we are backing off after an error.
+    const uint32_t total = Logger::getTotalCount();
+    scanForUrgentLines(total);
+    if (!due && s_backoffS == 0 && s_lastOk && total > s_sentSeq &&
+        (s_urgentEnd > s_sentSeq || total - s_sentSeq >= PENDING_LINES_FLUSH) &&
         now - s_lastAttemptMs >= s_logIntervalS * MS_PER_S) {
         due = true;
     }

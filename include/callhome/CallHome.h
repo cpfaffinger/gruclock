@@ -8,8 +8,9 @@
  * reset reason, the configuration WITHOUT secrets (no Wi-Fi passwords, no API token) and the new lines of the
  * system log. Nothing is sent while no URL is configured (default).
  *
- * The request is short and blocking (~0.1-0.5 s). It runs every 5 minutes, or after 1 minute when new log lines
- * are waiting (the portal can change both intervals).
+ * The request is short and blocking (~0.1-0.5 s). It runs every 15 minutes; INFO lines wait for it. Warnings and
+ * errors are sent after 1 minute, and so is a nearly full log buffer (the portal can change both intervals).
+ * Few requests on purpose: the portal may run on a free hosting plan with daily limits.
  *
  * Transport: plain HTTP by default. HTTPS (BearSSL) adds ~115 KB to the firmware; the ESP8266 then no longer has
  * room for an over-the-air update next to the running image (1 MB program area, 4m3m layout). Build with

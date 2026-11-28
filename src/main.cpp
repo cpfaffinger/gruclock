@@ -248,7 +248,8 @@ void loop() {
     }
 
     static unsigned long last_free_heap_log = 0;
-    static constexpr unsigned long FREE_HEAP_LOG_INTERVAL_MS = 300000UL;  // GruClock: every 5 min (log is kept in RAM)
+    // GruClock: hourly; the heap is also reported with every call-home check-in, so no need to fill the log with it
+    static constexpr unsigned long FREE_HEAP_LOG_INTERVAL_MS = 3600000UL;
     unsigned long now = millis();
 
     if (now - last_free_heap_log >= FREE_HEAP_LOG_INTERVAL_MS) {
