@@ -228,6 +228,42 @@ static void testVienna() {
     CHECK_EQ(c.workdays, 1);
 }
 
+static void testPageSlots() {
+    const uint16_t d[3] = {20, 10, 5};  // cycle 35 s
+    PageSlot s = pageSlotAt(0, d, 3, 0x7);
+    CHECK_EQ(s.page, 0);
+    CHECK_EQ(s.start, 0);
+    CHECK_EQ(s.end, 20);
+    CHECK_EQ(pageSlotAt(19, d, 3, 0x7).page, 0);
+    CHECK_EQ(pageSlotAt(20, d, 3, 0x7).page, 1);
+    CHECK_EQ(pageSlotAt(29, d, 3, 0x7).page, 1);
+    CHECK_EQ(pageSlotAt(30, d, 3, 0x7).page, 2);
+    CHECK_EQ(pageSlotAt(34, d, 3, 0x7).page, 2);
+    CHECK_EQ(pageSlotAt(35, d, 3, 0x7).page, 0);
+    // 12:00:07 = 43207 s = 1234 cycles (43190) + 17 s -> page 0, slot 43190..43210
+    s = pageSlotAt(43207, d, 3, 0x7);
+    CHECK_EQ(s.page, 0);
+    CHECK_EQ(s.start, 43190);
+    CHECK_EQ(s.end, 43210);
+    // 86400 = 2468 * 35 + 20: the last cycle of the day only shows page 0 and ends at midnight
+    s = pageSlotAt(86399, d, 3, 0x7);
+    CHECK_EQ(s.page, 0);
+    CHECK_EQ(s.start, 86380);
+    CHECK_EQ(s.end, 86400);
+    // disabled pages are left out of the cycle (Clock 20 + Countdown 5 = 25 s)
+    CHECK_EQ(pageSlotAt(24, d, 3, 0x5).page, 2);
+    CHECK_EQ(pageSlotAt(25, d, 3, 0x5).page, 0);
+    CHECK_EQ(pageSlotAt(20, d, 3, 0x5).start, 20);
+    // a single page: a new slot every duration
+    s = pageSlotAt(25, d, 3, 0x2);
+    CHECK_EQ(s.page, 1);
+    CHECK_EQ(s.start, 20);
+    // nothing enabled / out of range
+    CHECK_EQ(pageSlotAt(10, d, 3, 0).page, -1);
+    CHECK_EQ(pageSlotAt(-1, d, 3, 0x7).page, -1);
+    CHECK_EQ(pageSlotAt(86400, d, 3, 0x7).page, -1);
+}
+
 int main() {
     testCivil();
     testValidation();
@@ -237,6 +273,7 @@ int main() {
     testNames();
     testUtf8();
     testVienna();
+    testPageSlots();
     std::printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

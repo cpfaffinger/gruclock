@@ -22,7 +22,7 @@ Felder von `/api/v1/clock/config`:
 | `timezone` | POSIX-TZ-String | `CET-1CEST,M3.5.0,M10.5.0/3` |
 | `ntp_server`, `ntp_server2` | Hostnamen | `at.pool.ntp.org`, `pool.ntp.org` |
 | `pages` | Bitmaske aktiver Seiten (1 Uhrzeit, 2 Datum, 4 Neue Lage) | `7` |
-| `page_durations` | `[Uhrzeit, Datum, Neue Lage]` in Sekunden, je 3–3600 | `[10, 10, 10]` |
+| `page_durations` | `[Uhrzeit, Datum, Neue Lage]` in Sekunden, je 3–3600. Die Rotation richtet sich nach der Uhrzeit: der Zyklus der aktiven Seiten beginnt um 0:00:00 Ortszeit, Uhren mit gleichen Einstellungen wechseln also gleichzeitig, egal wann sie gestartet wurden | `[10, 10, 10]` |
 | `clock_show_seconds` | Sekunden auf der Uhrzeit-Seite | `true` |
 | `clock_blink_colon` | Doppelpunkt blinkt | `false` |
 | `clock_seconds_bar` | Sekunden-Leiste am Rand (nur wenn Sekunden ausgeblendet) | `true` |

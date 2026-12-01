@@ -70,6 +70,17 @@ auto monthNameDe(int month) -> const char*;      // 1 = Januar
 // other non-ASCII characters become '?'. Always NUL-terminates when len > 0.
 void utf8ToCp437(const char* in, char* out, size_t len);
 
+// Page rotation tied to the wall clock, so clocks with the same page settings switch at the same moment no
+// matter when they booted. The enabled pages (bit i of enabledMask = page i, in page order) are shown one
+// after another, each for its duration in seconds; the cycle starts again at every local midnight
+// (0:00:00). If the cycle does not fit evenly into a day, the last slot before midnight is shorter.
+struct PageSlot {
+    int page = -1;      // -1: no page enabled / no duration
+    int32_t start = 0;  // second of the day the slot started (0..86399)
+    int32_t end = 0;    // second of the day the slot ends (exclusive, at most 86400)
+};
+auto pageSlotAt(int32_t secondOfDay, const uint16_t* durations, uint8_t count, uint8_t enabledMask) -> PageSlot;
+
 }  // namespace timemath
 
 #endif  // GRUCLOCK_TIME_MATH_H

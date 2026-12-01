@@ -13,6 +13,7 @@
 
 #include "clock/ClockPages.h"
 
+#include <algorithm>
 #include <ctime>
 #include <cstring>
 #include <initializer_list>
@@ -40,7 +41,9 @@ constexpr unsigned long PARTY_FRAME_MS = 80;
 constexpr unsigned long PARTY_TEXT_MS = 400;
 constexpr unsigned long PARTY_FORCE_MS = 10UL * 60UL * 1000UL;  // show the party for 10 min when it happens
 constexpr unsigned long STARTUP_HOLD_MS = 8000;                 // keep the startup screen (IP) visible
-constexpr unsigned long MS_PER_SECOND = 1000UL;
+constexpr int32_t SECONDS_PER_HOUR = 3600;
+constexpr int32_t SECONDS_PER_MINUTE = 60;
+constexpr int MAX_TM_SECOND = 59;  // tm_sec may be 60 (leap second)
 constexpr int TM_YEAR_BASE = 1900;
 constexpr size_t FIELD_TEXT = 32;
 constexpr size_t FIELD_COUNT = 12;
@@ -99,7 +102,8 @@ constexpr uint8_t PARTY_ROWS[4] = {0, 1, 4, 5};
 ClockPage s_page = ClockPage::Clock;
 Screen s_screen = Screen::None;
 bool s_dirty = true;
-unsigned long s_pageStart = 0;
+int64_t s_slotKey = -1;  // scheduled slot shown now (local day * 86400 + slot start), -1 = re-evaluate
+time_t s_rotSecond = -1;  // second the schedule was last evaluated
 unsigned long s_pausedUntil = 0;
 bool s_paused = false;  // explicit flag: a millis() difference alone breaks after ~24.9 days
 uint8_t s_renderedMask = 0;
@@ -322,12 +326,31 @@ auto nextEnabledPage(ClockPage from) -> ClockPage {
     return from;
 }
 
-auto pageDurationMs(ClockPage p) -> unsigned long {
-    uint16_t seconds = configManager.page_durations[static_cast<uint8_t>(p) % PAGE_COUNT];
-    if (seconds < MIN_PAGE_SECONDS || seconds > MAX_PAGE_SECONDS) {
-        seconds = DEFAULT_PAGE_SECONDS;
+auto pageSeconds(uint8_t page) -> uint16_t {
+    const uint16_t seconds = configManager.page_durations[page % PAGE_COUNT];
+    return seconds < MIN_PAGE_SECONDS || seconds > MAX_PAGE_SECONDS ? DEFAULT_PAGE_SECONDS : seconds;
+}
+
+// Page the wall-clock schedule shows at `now` (see timemath::pageSlotAt: the cycle of the enabled pages starts
+// at local midnight), so clocks with the same settings switch together however far apart they booted.
+// `key` changes with every scheduled switch.
+auto scheduledPage(time_t now, int64_t& key) -> int {
+    struct tm lt {};
+    localtime_r(&now, &lt);
+    uint16_t durations[PAGE_COUNT];
+    uint8_t mask = 0;
+    for (uint8_t i = 0; i < PAGE_COUNT; ++i) {
+        durations[i] = pageSeconds(i);
+        if (pageEnabled(static_cast<ClockPage>(i))) {
+            mask |= static_cast<uint8_t>(1U << i);
+        }
     }
-    return static_cast<unsigned long>(seconds) * MS_PER_SECOND;
+    const int32_t secondOfDay =
+        lt.tm_hour * SECONDS_PER_HOUR + lt.tm_min * SECONDS_PER_MINUTE + std::min(lt.tm_sec, MAX_TM_SECOND);
+    const timemath::PageSlot slot = timemath::pageSlotAt(secondOfDay, durations, PAGE_COUNT, mask);
+    key = timemath::daysFromCivil(lt.tm_year + TM_YEAR_BASE, lt.tm_mon + 1, lt.tm_mday) * timemath::SECONDS_PER_DAY +
+          slot.start;
+    return slot.page;
 }
 
 auto pageColor(ClockPage p, int second, time_t now) -> uint16_t {
@@ -598,7 +621,7 @@ void ClockPages::begin() {
     onConfigChanged();
     s_pausedUntil = millis() + STARTUP_HOLD_MS;
     s_paused = true;
-    s_pageStart = millis();
+    s_slotKey = -1;
     s_dirty = true;
     s_screen = Screen::None;
     Logger::info("Clock pages started", "ClockPages");
@@ -637,12 +660,14 @@ void ClockPages::onConfigChanged() {
     if (!pageEnabled(s_page)) {
         s_page = nextEnabledPage(s_page);
     }
+    s_slotKey = -1;  // pages or durations may have changed: follow the new schedule at once
     s_dirty = true;
 }
 
 void ClockPages::showPage(ClockPage page) {
     s_page = page;
-    s_pageStart = millis();
+    scheduledPage(time(nullptr), s_slotKey);  // keep it until the next scheduled switch
+    s_rotSecond = -1;
     s_forced = false;
     s_dirty = true;
 }
@@ -789,21 +814,19 @@ void ClockPages::loop() {
     s_prevKnown = st.configured;
     s_prevReached = reached;
 
-    // page rotation, each page with its own duration
+    // page rotation on the wall clock: every page has its own duration, the cycle starts at local midnight
     if (s_forced && static_cast<long>(nowMs - s_forcedUntil) >= 0) {
         s_forced = false;
-        s_pageStart = nowMs;
+        s_slotKey = -1;  // back to the schedule right away
     }
-    if (!s_forced) {
-        if (!pageEnabled(s_page)) {
-            s_page = nextEnabledPage(s_page);
-            s_pageStart = nowMs;
-            s_dirty = true;
-        } else if (nowMs - s_pageStart >= pageDurationMs(s_page)) {
-            const ClockPage next = nextEnabledPage(s_page);
-            s_pageStart = nowMs;
-            if (next != s_page) {
-                s_page = next;
+    if (!s_forced && (now != s_rotSecond || s_slotKey < 0)) {
+        s_rotSecond = now;
+        int64_t key = 0;
+        const int page = scheduledPage(now, key);
+        if (page >= 0 && (key != s_slotKey || !pageEnabled(s_page))) {
+            s_slotKey = key;
+            if (static_cast<ClockPage>(page) != s_page) {
+                s_page = static_cast<ClockPage>(page);
                 s_dirty = true;
             }
         }

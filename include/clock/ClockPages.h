@@ -33,7 +33,7 @@ class ClockPages {
     // Configuration (time zone, countdown, pages, duration) changed.
     static void onConfigChanged();
 
-    // Show a page now (keeps it for one full page duration).
+    // Show a page now (keeps it until the next scheduled page switch).
     static void showPage(ClockPage page);
     static auto currentPage() -> ClockPage;
 

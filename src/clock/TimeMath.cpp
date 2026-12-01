@@ -220,6 +220,38 @@ void utf8ToCp437(const char* in, char* out, size_t len) {
     out[o] = '\0';
 }
 
+auto pageSlotAt(int32_t secondOfDay, const uint16_t* durations, uint8_t count, uint8_t enabledMask) -> PageSlot {
+    PageSlot slot;
+    constexpr auto DAY = static_cast<int32_t>(SECONDS_PER_DAY);
+    if (durations == nullptr || secondOfDay < 0 || secondOfDay >= DAY) {
+        return slot;
+    }
+    int32_t cycle = 0;
+    for (uint8_t i = 0; i < count && i < 8; ++i) {
+        if (((enabledMask >> i) & 1U) != 0) {
+            cycle += durations[i];
+        }
+    }
+    if (cycle <= 0) {
+        return slot;
+    }
+    int32_t t = secondOfDay - secondOfDay % cycle;  // start of the current cycle
+    for (uint8_t i = 0; i < count && i < 8; ++i) {
+        if (((enabledMask >> i) & 1U) == 0 || durations[i] == 0) {
+            continue;
+        }
+        const int32_t end = t + durations[i];
+        if (secondOfDay < end) {
+            slot.page = i;
+            slot.start = t;
+            slot.end = end < DAY ? end : DAY;
+            return slot;
+        }
+        t = end;
+    }
+    return slot;  // not reached: the cycle covers secondOfDay
+}
+
 }  // namespace timemath
 
 // NOLINTEND(readability-magic-numbers,readability-identifier-length,modernize-avoid-c-arrays,readability-misplaced-array-index,modernize-use-auto,readability-function-cognitive-complexity,modernize-raw-string-literal)
