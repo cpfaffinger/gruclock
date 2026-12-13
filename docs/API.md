@@ -67,12 +67,12 @@ curl -X POST -H "Content-Type: application/json" \
 
 ## Call-Home
 
-Die Uhr kann sich bei einem Portal melden ([GruClock-Web](https://github.com/cpfaffinger/GruClock-Web), z. B. `http://gruclock.ogb.net`). Standard: aus.
+Die Uhr meldet sich bei einem Portal ([GruClock-Web](https://github.com/cpfaffinger/GruClock-Web)). Standard: `http://gruclock-admin.gleesh.net`; eine gespeicherte Adresse des früheren Portals `gruclock.ogb.net` wird beim Start darauf umgestellt. `{"url":""}` schaltet die Meldungen aus.
 
 | Methode | Pfad | Beschreibung |
 |---|---|---|
 | GET | `/api/v1/callhome` | Status: URL, Geräte-ID, letzte Meldung, Fehler, wartende Log-Zeilen |
-| POST | `/api/v1/callhome` | Portal setzen: `{"url":"http://gruclock.ogb.net"}`, `{"url":""}` schaltet aus |
+| POST | `/api/v1/callhome` | Portal setzen: `{"url":"http://gruclock-admin.gleesh.net"}`, `{"url":""}` schaltet aus |
 
 Die Uhr schickt alle 15 Minuten (bei Warnungen oder Fehlern im Log nach 1 Minute; das Portal kann beide Werte ändern) `POST <url>/api/v1/device/checkin` mit Geräte-ID (`gc-` + Chip-ID), einem zufälligen Geräteschlüssel (das Portal bindet ihn bei der ersten Meldung an die ID), Firmware, IP, WLAN-Name und Signal, Laufzeit, Speicher, Neustart-Grund, den Einstellungen **ohne** WLAN-Passwörter und API-Token und den neuen Log-Zeilen.
 

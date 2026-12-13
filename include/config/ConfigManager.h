@@ -33,6 +33,10 @@ static constexpr const char* DEFAULT_TZ_POSIX = "CET-1CEST,M3.5.0,M10.5.0/3";
 static constexpr const char* DEFAULT_NTP_SERVER_1 = "at.pool.ntp.org";
 static constexpr const char* DEFAULT_NTP_SERVER_2 = "pool.ntp.org";
 static constexpr const char* DEFAULT_COUNTDOWN_TITLE = "Neue Lage";
+// GruClock: fleet portal the clocks report to unless the user sets another one or switches it off ("")
+static constexpr const char* DEFAULT_CALLHOME_URL = "http://gruclock-admin.gleesh.net";
+// earlier address of that portal; a stored URL on this host is moved to DEFAULT_CALLHOME_URL when loading
+static constexpr const char* LEGACY_CALLHOME_HOST = "gruclock.ogb.net";
 static constexpr uint16_t DEFAULT_PAGE_SECONDS = 10;
 static constexpr uint16_t MIN_PAGE_SECONDS = 3;
 static constexpr uint16_t MAX_PAGE_SECONDS = 3600;
@@ -119,8 +123,8 @@ class ConfigManager {
     std::string countdown_title = DEFAULT_COUNTDOWN_TITLE;
     // GruClock: API token protection is optional and OFF by default (enable it in the web UI)
     bool api_auth_enabled = false;
-    // GruClock: call-home portal (e.g. "https://gruclock.ogb.net"), empty = off. Stored in /config.json.
-    std::string callhome_url;
+    // GruClock: call-home portal, empty = off. Stored in /config.json; a config without the key gets the default.
+    std::string callhome_url = DEFAULT_CALLHOME_URL;
     // GruClock: true once load() ran (normal boot). Rescue mode never loads the config, so it must not
     // write the in-RAM defaults back to /config.json.
     bool loadAttempted = false;

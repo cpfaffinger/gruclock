@@ -21,14 +21,14 @@
       <section x-data="callhomeHandler()" x-init="init()">
         <h2>Call-Home</h2>
         <p><small>
-          Die Uhr meldet sich regelmäßig bei einem Portal (z. B. <code>http://gruclock.ogb.net</code>, Open Source:
+          Die Uhr meldet sich regelmäßig bei einem Portal (Standard: <code>http://gruclock-admin.gleesh.net</code>, Open Source:
           GruClock-Web). Übertragen werden Geräte-ID, Firmware, IP, WLAN-Name und Signal, Laufzeit, Speicher, die
           Einstellungen <strong>ohne</strong> WLAN-Passwörter und Token sowie neue Zeilen des System-Logs.
           Leer lassen = aus.
         </small></p>
 
         <label for="callhome-url">Portal-Adresse</label>
-        <input id="callhome-url" x-model="url" type="url" placeholder="http://gruclock.ogb.net" maxlength="120" />
+        <input id="callhome-url" x-model="url" type="url" placeholder="http://gruclock-admin.gleesh.net" maxlength="120" />
         <div style="display: flex; gap: 1em; flex-wrap: wrap">
           <button type="button" @click="save()" :disabled="busy">Speichern</button>
           <button type="button" class="secondary" @click="url = ''; save()" :disabled="busy || !status.enabled">Ausschalten</button>

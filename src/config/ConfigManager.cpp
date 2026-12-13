@@ -46,6 +46,22 @@ static auto copyIfValid(JsonDocument& doc, const char* key, std::string& target,
 }
 
 /**
+ * @brief GruClock: the fleet portal moved from LEGACY_CALLHOME_HOST to DEFAULT_CALLHOME_URL. A URL that points to
+ * the old host (http or https, any path) is replaced in RAM; the next save() writes it to /config.json.
+ */
+static auto migrateCallHomeUrl(std::string& url) -> void {
+    for (const char* scheme : {"http://", "https://"}) {
+        const std::string prefix = std::string(scheme) + LEGACY_CALLHOME_HOST;
+        if (url.compare(0, prefix.size(), prefix) == 0 &&
+            (url.size() == prefix.size() || url[prefix.size()] == '/' || url[prefix.size()] == ':')) {
+            Logger::info((String("Call-home portal moved to ") + DEFAULT_CALLHOME_URL).c_str(), "ConfigManager");
+            url = DEFAULT_CALLHOME_URL;
+            return;
+        }
+    }
+}
+
+/**
  * @brief GruClock: read clock/page/countdown settings, keeping defaults for missing or invalid values
  */
 static auto loadClockSettings(JsonDocument& doc, ConfigManager& cfg) -> void {
@@ -56,6 +72,7 @@ static auto loadClockSettings(JsonDocument& doc, ConfigManager& cfg) -> void {
     copyIfValid(doc, "countdown_target", cfg.countdown_target, MAX_TZ_LEN, true);
     copyIfValid(doc, "countdown_title", cfg.countdown_title, MAX_TITLE_LEN, true);
     copyIfValid(doc, "callhome_url", cfg.callhome_url, MAX_CALLHOME_URL_LEN, true);
+    migrateCallHomeUrl(cfg.callhome_url);
 
     if (doc["page_seconds"].is<int>()) {
         const int seconds = doc["page_seconds"];

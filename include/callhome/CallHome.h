@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * GruClock call-home: the clock reports itself to an open portal (GruClock-Web, e.g. https://gruclock.ogb.net)
+ * GruClock call-home: the clock reports itself to an open portal (GruClock-Web, default http://gruclock-admin.gleesh.net)
  * so a fleet of clocks can be watched in one place.
  *
  * Sent (POST <url>/api/v1/device/checkin, JSON): device id (from the chip id), a random device key (bound to
  * the id by the portal on first contact), firmware version, local IP, Wi-Fi name and signal, uptime, heap,
  * reset reason, the configuration WITHOUT secrets (no Wi-Fi passwords, no API token) and the new lines of the
- * system log. Nothing is sent while no URL is configured (default).
+ * system log. Nothing is sent while the URL is empty (switched off by the user).
  *
  * The request is short and blocking (~0.1-0.5 s). It runs every 15 minutes; INFO lines wait for it. Warnings and
  * errors are sent after 1 minute, and so is a nearly full log buffer (the portal can change both intervals).
