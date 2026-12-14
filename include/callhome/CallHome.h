@@ -15,7 +15,8 @@
  * Remote configuration: the portal can change the clock settings (time zone, NTP, pages, colours, countdown; the
  * fields of POST /api/v1/clock/config), never Wi-Fi, the API token or the portal URL. A change is signed with
  * HMAC-SHA256 under a key the portal sends once (trust on first use, kept in SecureStorage) and carries a revision
- * that must be newer than the last applied one (replay protection). The next check-in reports the result. Changing
+ * that must be newer than the last applied one (replay protection). The answer can also switch the locate screen
+ * on or off ("locate_s", see clock/Locate.h; not signed, it only changes the screen for at most an hour). The next check-in reports the result. Changing
  * the portal URL on the clock removes the key, so a new portal gets its own.
  *
  * Transport: plain HTTP by default. HTTPS (BearSSL) adds ~115 KB to the firmware; the ESP8266 then no longer has

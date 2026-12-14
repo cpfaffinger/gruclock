@@ -20,6 +20,7 @@
 #include <Logger.h>
 
 #include "clock/ColorMath.h"
+#include "clock/Locate.h"
 #include "clock/PerimeterBar.h"
 #include "display/DisplayManager.h"
 #include "config/ConfigManager.h"
@@ -687,7 +688,7 @@ auto ClockPages::allEnabledPagesRendered() -> bool {
 void ClockPages::frameJson(String& out) {
     out = "";
     out.reserve(2600);
-    const bool other = s_paused || DisplayManager::isGifPlaying() || s_screen == Screen::None;
+    const bool other = s_paused || DisplayManager::isGifPlaying() || locate::active() || s_screen == Screen::None;
     out += F("{\"screen\":\"");
     out += other ? "other" : (s_screen == Screen::Info ? "info" : "page");
     out += F("\",\"page\":");
@@ -765,7 +766,7 @@ void ClockPages::frameJson(String& out) {
 void ClockPages::loop() {
     const unsigned long nowMs = millis();
 
-    if (DisplayManager::isGifPlaying()) {
+    if (DisplayManager::isGifPlaying() || locate::active()) {
         s_dirty = true;
         return;
     }

@@ -33,6 +33,7 @@
 #include "boot/RescueMode.h"
 #include "boot/SafeUpdate.h"
 #include "clock/ClockPages.h"
+#include "clock/Locate.h"
 #include "dashboard/DashboardManager.h"
 #include "callhome/CallHome.h"
 #include <array>
@@ -239,6 +240,7 @@ void loop() {
     }
 
     DisplayManager::update();
+    locate::loop();  // GruClock: takes over the screen while a clock is being located
     ClockPages::loop();
     callhome::loop();
 

@@ -24,7 +24,7 @@
 - **WLAN-Liste:** bis zu 5 Netzwerke mit Priorität; verliert die Uhr das WLAN, verbindet sie sich neu oder öffnet ihr eigenes WLAN
 - **Sichere Updates:** jede hochgeladene Datei wird geprüft, bevor sie aktiviert wird; Rettungsmodus bei Abstürzen; Einstellungen bleiben bei Updates erhalten
 - **System-Log** der letzten 40 Meldungen im Web-Interface
-- **Call-Home:** die Uhr meldet Status, Einstellungen (ohne Passwörter) und ihr Log an ein Portal wie [GruClock-Web](https://github.com/cpfaffinger/GruClock-Web), so behältst du mehrere Uhren im Blick. Ab Werk `http://gruclock-admin.gleesh.net`, unter **Call-Home** änderbar oder abschaltbar
+- **Call-Home:** die Uhr meldet Status, Einstellungen (ohne Passwörter) und ihr Log an ein Portal wie [GruClock-Web](https://github.com/cpfaffinger/GruClock-Web), so behältst du mehrere Uhren im Blick. Ab Werk `http://gruclock-admin.gleesh.net`, unter **Call-Home** änderbar oder abschaltbar. Das Portal kann die Uhr-Einstellungen ändern und die Uhr **finden** lassen: wie die UID-Leuchte an einem Server zeigt sie dann einen blau pulsierenden Rahmen mit Sonar-Ringen, „HIER BIN ICH“, Geräte-ID und IP (auch lokal: `POST /api/v1/locate`)
 
 ## Passt das auf mein Gerät?
 

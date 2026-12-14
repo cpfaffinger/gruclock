@@ -17,6 +17,7 @@
 
 #include "callhome/CallHome.h"
 #include "boot/SafeUpdate.h"
+#include "clock/Locate.h"
 #include "clock/ColorMath.h"
 #include "config/ConfigManager.h"
 #include "project_version.h"
@@ -278,6 +279,7 @@ void buildPayload(JsonDocument& doc, Batch& batch) {
     doc["max_block"] = ESP.getMaxFreeBlockSize();       // NOLINT(readability-static-accessed-through-instance)
     doc["reset_reason"] = EspClass::getResetReason();
     doc["time_valid"] = time(nullptr) > VALID_TIME_EPOCH;
+    doc["locate_s"] = locate::remainingSeconds();  // also tells the portal that this firmware can locate
 
     // remote configuration: whether the clock holds the signing key, and the result of the newest change
     JsonObject remote = doc["remote_config"].to<JsonObject>();
@@ -541,6 +543,28 @@ auto applyRemoteConfig(JsonVariantConst change) -> bool {
     return true;
 }
 
+/**
+ * Locate as the portal wants it: seconds left, 0 = off. Not signed: it only changes what the screen shows, for at
+ * most an hour. A locate started on the clock itself is not ended by the portal. Returns true on a change.
+ */
+auto handleLocate(uint32_t seconds) -> bool {
+    constexpr uint32_t TOLERANCE_S = 15;  // the portal's count and ours drift by the request time
+    if (seconds == 0) {
+        if (locate::active() && locate::source() == locate::Source::Portal) {
+            locate::stop();
+            return true;
+        }
+        return false;
+    }
+    const uint32_t remaining = locate::remainingSeconds();
+    const uint32_t diff = remaining > seconds ? remaining - seconds : seconds - remaining;
+    if (locate::active() && diff <= TOLERANCE_S) {
+        return false;
+    }
+    locate::start(seconds, locate::Source::Portal);
+    return true;
+}
+
 /** the portal's answer to a check-in; returns true when the clock should check in again right away */
 auto handleResponse(JsonDocument& res) -> bool {
     bool followUp = false;
@@ -560,6 +584,9 @@ auto handleResponse(JsonDocument& res) -> bool {
         followUp = true;
     }
     if (res["config_set"].is<JsonObjectConst>() && applyRemoteConfig(res["config_set"].as<JsonVariantConst>())) {
+        followUp = true;
+    }
+    if (res["locate_s"].is<uint32_t>() && handleLocate(res["locate_s"].as<uint32_t>())) {
         followUp = true;
     }
     return followUp;

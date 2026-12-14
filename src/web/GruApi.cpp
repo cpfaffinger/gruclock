@@ -12,6 +12,8 @@
  *  POST /api/v1/auth              {"enabled":bool}; enabling needs a set token sent as Bearer header
  *  GET  /api/v1/callhome          call-home status (portal URL, device id, last result)
  *  POST /api/v1/callhome          {"url":"https://..."} set the portal URL, "" switches call-home off
+ *  GET  /api/v1/locate            {"active":bool,"remaining_s":n,"source":"local|portal"}
+ *  POST /api/v1/locate            {"seconds":n} show the locate screen for n s (default 300, max 3600), 0 = off
  *
  * applyClockConfig() (Api.h) is shared with call-home: the portal can change the clock settings, never Wi-Fi, the
  * API token or the portal URL.
@@ -35,6 +37,7 @@
 #include "clock/ColorMath.h"
 #include "wireless/WiFiManager.h"
 #include "callhome/CallHome.h"
+#include "clock/Locate.h"
 
 extern ConfigManager configManager;
 extern NTPClient* ntpClient;
@@ -612,6 +615,39 @@ void handleCallHomeSet(Webserver* ws) {
     handleCallHomeGet(ws);
 }
 
+// ---------------- locate ----------------
+
+void handleLocateGet(Webserver* ws) {
+    if (!requireBearerToken(ws)) {
+        return;
+    }
+    JsonDocument doc;
+    doc["active"] = locate::active();
+    doc["remaining_s"] = locate::remainingSeconds();
+    doc["source"] = locate::source() == locate::Source::Portal ? "portal" : "local";
+    sendJson(ws, HTTP_OK, doc);
+}
+
+void handleLocateSet(Webserver* ws) {
+    if (!requireBearerToken(ws)) {
+        return;
+    }
+    JsonDocument in;
+    if (!parseBody(ws, in)) {
+        return;
+    }
+    uint32_t seconds = locate::DEFAULT_SECONDS;
+    if (!in["seconds"].isNull()) {
+        if (!in["seconds"].is<uint32_t>() || in["seconds"].as<uint32_t>() > locate::MAX_SECONDS) {
+            sendError(ws, HTTP_BAD_REQUEST, "seconds: 0 (off) .. 3600");
+            return;
+        }
+        seconds = in["seconds"];
+    }
+    locate::start(seconds, locate::Source::Local);  // 0 stops
+    handleLocateGet(ws);
+}
+
 }  // namespace
 
 void registerGruClockApi(Webserver* webserver) {
@@ -627,6 +663,8 @@ void registerGruClockApi(Webserver* webserver) {
     srv.on("/api/v1/auth", HTTP_POST, [webserver]() { handleAuthSet(webserver); });
     srv.on("/api/v1/callhome", HTTP_GET, [webserver]() { handleCallHomeGet(webserver); });
     srv.on("/api/v1/callhome", HTTP_POST, [webserver]() { handleCallHomeSet(webserver); });
+    srv.on("/api/v1/locate", HTTP_GET, [webserver]() { handleLocateGet(webserver); });
+    srv.on("/api/v1/locate", HTTP_POST, [webserver]() { handleLocateSet(webserver); });
 }
 
 // NOLINTEND(readability-magic-numbers,readability-identifier-length,modernize-avoid-c-arrays,readability-misplaced-array-index,modernize-use-auto,readability-function-cognitive-complexity,modernize-raw-string-literal)
