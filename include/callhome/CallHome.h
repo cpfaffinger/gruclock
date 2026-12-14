@@ -8,9 +8,15 @@
  * reset reason, the configuration WITHOUT secrets (no Wi-Fi passwords, no API token) and the new lines of the
  * system log. Nothing is sent while the URL is empty (switched off by the user).
  *
- * The request is short and blocking (~0.1-0.5 s). It runs every 15 minutes; INFO lines wait for it. Warnings and
- * errors are sent after 1 minute, and so is a nearly full log buffer (the portal can change both intervals).
- * Few requests on purpose: the portal may run on a free hosting plan with daily limits.
+ * The request is short and blocking (~0.1-0.5 s). The portal sets the interval in every answer (default 60 s); INFO
+ * lines wait for it. Warnings and errors are sent sooner (default after 15 s), and so is a nearly full log buffer.
+ * The configuration is sent on the first check-in of a boot, after every change and when the portal asks for it.
+ *
+ * Remote configuration: the portal can change the clock settings (time zone, NTP, pages, colours, countdown; the
+ * fields of POST /api/v1/clock/config), never Wi-Fi, the API token or the portal URL. A change is signed with
+ * HMAC-SHA256 under a key the portal sends once (trust on first use, kept in SecureStorage) and carries a revision
+ * that must be newer than the last applied one (replay protection). The next check-in reports the result. Changing
+ * the portal URL on the clock removes the key, so a new portal gets its own.
  *
  * Transport: plain HTTP by default. HTTPS (BearSSL) adds ~115 KB to the firmware; the ESP8266 then no longer has
  * room for an over-the-air update next to the running image (1 MB program area, 4m3m layout). Build with
@@ -40,6 +46,9 @@ bool isValidUrl(const char* url);
 void fillStatus(JsonDocument& doc);
 
 const char* deviceId();
+
+/** remove the signing key for remote configuration (the portal URL changed) */
+void forgetConfigKey();
 
 }  // namespace callhome
 

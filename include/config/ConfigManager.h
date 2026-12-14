@@ -125,6 +125,8 @@ class ConfigManager {
     bool api_auth_enabled = false;
     // GruClock: call-home portal, empty = off. Stored in /config.json; a config without the key gets the default.
     std::string callhome_url = DEFAULT_CALLHOME_URL;
+    // GruClock: revision of the last configuration change applied from the call-home portal (replay protection)
+    uint32_t remote_config_rev = 0;
     // GruClock: true once load() ran (normal boot). Rescue mode never loads the config, so it must not
     // write the in-RAM defaults back to /config.json.
     bool loadAttempted = false;

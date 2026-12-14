@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
+#include <bearssl/bearssl_hmac.h>
 #if CALLHOME_TLS
 #include <WiFiClientSecureBearSSL.h>
 #endif
@@ -19,6 +20,7 @@
 #include "clock/ColorMath.h"
 #include "config/ConfigManager.h"
 #include "project_version.h"
+#include "web/Api.h"
 #include "wireless/WiFiManager.h"
 
 extern ConfigManager configManager;
@@ -33,15 +35,17 @@ namespace {
 
 constexpr const char* TAG = "CallHome";
 constexpr const char* KEY_NAME = "callhome_key";
+constexpr const char* CFG_KEY_NAME = "callhome_cfg";  // signing key for configuration changes from the portal
 constexpr const char* CHECKIN_PATH = "/api/v1/device/checkin";
 constexpr const char* MODEL = "SmallTV-Ultra";
 
 constexpr uint32_t MS_PER_S = 1000;
 constexpr uint32_t FIRST_DELAY_MS = 20000;  // let Wi-Fi, NTP and the pages settle after boot
 constexpr uint32_t REQUEST_NOW_DELAY_MS = 2000;
-constexpr uint32_t DEFAULT_INTERVAL_S = 900;  // the portal can change it (free hosting plans: keep the load low)
-constexpr uint32_t DEFAULT_LOG_INTERVAL_S = 60;  // earliest early check-in for warnings/errors
-constexpr uint32_t MIN_INTERVAL_S = 30;
+constexpr uint32_t FOLLOW_UP_DELAY_MS = 3000;  // report a configuration change (or the requested config) right away
+constexpr uint32_t DEFAULT_INTERVAL_S = 60;      // the portal tells the clock its interval in every response
+constexpr uint32_t DEFAULT_LOG_INTERVAL_S = 15;  // earliest early check-in for warnings/errors
+constexpr uint32_t MIN_INTERVAL_S = 10;
 constexpr uint32_t MAX_INTERVAL_S = 3600;
 constexpr uint32_t MIN_BACKOFF_S = 30;
 constexpr uint32_t MAX_BACKOFF_S = 900;
@@ -50,7 +54,10 @@ constexpr uint32_t TIMEOUT_MS = 8000;
 constexpr size_t MAX_LINES_PER_REQUEST = 20;
 // INFO lines wait for the regular check-in; send earlier when the RAM log buffer is this full (no lines lost)
 constexpr size_t PENDING_LINES_FLUSH = LOG_BUFFER_MAX_ENTRIES * 3 / 4;
-constexpr size_t MAX_RESPONSE_LEN = 768;
+constexpr size_t MAX_RESPONSE_LEN = 1536;  // a configuration change from the portal is up to 1 KB
+constexpr size_t MAX_CONFIG_DATA = 1024;
+constexpr size_t MAC_BYTES = 32;  // HMAC-SHA256
+constexpr size_t MAX_RESULT_LEN = 120;
 constexpr size_t MAX_HEADER_LINE = 256;
 #if CALLHOME_TLS
 // BearSSL needs a 4 KB receive buffer here: the certificate record of the portal (Cloudflare) is ~2.5 KB and the
@@ -102,6 +109,11 @@ uint32_t s_scannedSeq = 0;  // log lines below this number were checked for warn
 uint32_t s_urgentEnd = 0;   // 1 + sequence number of the newest warning/error line
 uint32_t s_configHash = 0;
 bool s_configSent = false;
+
+String s_cfgKey;               // signing key for configuration changes, empty until the portal sent one
+uint32_t s_remoteRev = 0;      // newest change revision handled in this boot (applied or refused as invalid)
+String s_remoteResult;         // result of the newest change received: "ok" or "error: ..."
+uint32_t s_resultRev = 0;      // revision that result belongs to
 
 bool s_lastOk = false;
 bool s_haveResult = false;
@@ -178,6 +190,14 @@ auto isHexKey(const String& key) -> bool {
         }
     }
     return true;
+}
+
+void loadConfigKey() {
+    s_cfgKey = configManager.secure.get(CFG_KEY_NAME, "");
+    s_cfgKey.toLowerCase();
+    if (!isHexKey(s_cfgKey)) {
+        s_cfgKey = "";
+    }
 }
 
 void loadOrCreateKey() {
@@ -259,7 +279,17 @@ void buildPayload(JsonDocument& doc, Batch& batch) {
     doc["reset_reason"] = EspClass::getResetReason();
     doc["time_valid"] = time(nullptr) > VALID_TIME_EPOCH;
 
-    // configuration: on the first check-in of a boot and whenever it changed
+    // remote configuration: whether the clock holds the signing key, and the result of the newest change
+    JsonObject remote = doc["remote_config"].to<JsonObject>();
+    remote["v"] = 1;
+    remote["key"] = !s_cfgKey.isEmpty();
+    remote["rev"] = std::max(s_remoteRev, configManager.remote_config_rev);
+    if (!s_remoteResult.isEmpty()) {
+        remote["result"] = s_remoteResult;
+        remote["result_rev"] = s_resultRev;
+    }
+
+    // configuration: on the first check-in of a boot, whenever it changed and when the portal asks for it
     JsonDocument cfgDoc;
     fillConfig(cfgDoc.to<JsonObject>());
     String cfgText;
@@ -430,6 +460,135 @@ auto clampInterval(uint32_t value, uint32_t fallback) -> uint32_t {
     return std::max(MIN_INTERVAL_S, std::min(MAX_INTERVAL_S, value));
 }
 
+/**
+ * A configuration change from the portal is signed: HMAC-SHA256 over "<device id>\n<rev>\n<data>" with the key
+ * the portal sent once (the check-ins are plain HTTP, so the signature is what makes a change trustworthy).
+ */
+auto signatureMatches(uint32_t rev, const char* data, size_t len, const char* macHex) -> bool {
+    if (strlen(macHex) != MAC_BYTES * 2) {
+        return false;
+    }
+    br_hmac_key_context keyCtx;
+    br_hmac_key_init(&keyCtx, &br_sha256_vtable, s_cfgKey.c_str(), s_cfgKey.length());
+    br_hmac_context ctx;
+    br_hmac_init(&ctx, &keyCtx, 0);
+    br_hmac_update(&ctx, s_id, strlen(s_id));
+    br_hmac_update(&ctx, "\n", 1);
+    const String revText(rev);
+    br_hmac_update(&ctx, revText.c_str(), revText.length());
+    br_hmac_update(&ctx, "\n", 1);
+    br_hmac_update(&ctx, data, len);
+    std::array<uint8_t, MAC_BYTES> mac{};
+    br_hmac_out(&ctx, mac.data());
+
+    uint8_t diff = 0;  // constant time: compare every byte
+    for (size_t i = 0; i < MAC_BYTES; ++i) {
+        const std::array<char, 3> pair = {macHex[i * 2], macHex[(i * 2) + 1], '\0'};
+        char* end = nullptr;
+        const auto byte = static_cast<uint8_t>(strtoul(pair.data(), &end, HEX_BASE));
+        if (end != pair.data() + 2) {
+            return false;
+        }
+        diff |= static_cast<uint8_t>(byte ^ mac[i]);
+    }
+    return diff == 0;
+}
+
+void setRemoteResult(uint32_t rev, const String& result) {
+    s_remoteResult = result.substring(0, MAX_RESULT_LEN);
+    s_resultRev = rev;
+}
+
+/** apply a signed change of the clock settings; returns true when something was handled (report it soon) */
+auto applyRemoteConfig(JsonVariantConst change) -> bool {
+    const uint32_t rev = change["rev"] | 0U;
+    if (rev == 0 || rev <= std::max(s_remoteRev, configManager.remote_config_rev)) {
+        return false;  // handled before (or replayed): the check-in reports the newer revision
+    }
+    const char* data = change["data"] | "";
+    const size_t len = strlen(data);
+    String result;
+    if (s_cfgKey.isEmpty()) {
+        result = "error: no signing key";
+    } else if (len == 0 || len > MAX_CONFIG_DATA || !signatureMatches(rev, data, len, change["mac"] | "")) {
+        result = String("error: signature invalid (rev ") + String(rev) + ")";
+    }
+    if (!result.isEmpty()) {
+        // not applied and the revision stays open: the portal shows the error and may send the change again
+        if (result != s_remoteResult) {
+            Logger::warn((String("Configuration change from the portal refused: ") + result).c_str(), TAG);
+        }
+        setRemoteResult(rev, result);
+        return false;
+    }
+
+    JsonDocument settings;
+    String error;
+    int status = 0;
+    if (deserializeJson(settings, data, len)) {
+        error = "invalid JSON";
+    } else {
+        status = applyClockConfig(settings.as<JsonVariantConst>(), error, rev);
+    }
+    s_remoteRev = rev;  // handled: an invalid change is not tried again
+    if (status >= HTTP_OK_MIN && status <= HTTP_OK_MAX) {
+        setRemoteResult(rev, "ok");
+        Logger::info((String("Configuration changed by the portal (rev ") + String(rev) + ")").c_str(), TAG);
+    } else {
+        setRemoteResult(rev, String("error: ") + error);
+        Logger::warn((String("Configuration change from the portal not applied: ") + error).c_str(), TAG);
+    }
+    return true;
+}
+
+/** the portal's answer to a check-in; returns true when the clock should check in again right away */
+auto handleResponse(JsonDocument& res) -> bool {
+    bool followUp = false;
+    if (res["send_config"] == true && s_configSent) {
+        s_configSent = false;  // the portal has no (current) copy of the configuration
+        followUp = true;
+    }
+    // the signing key is accepted once; a clock that holds one ignores any other (see forgetConfigKey)
+    const char* key = res["config_key"] | "";
+    if (key[0] != '\0' && s_cfgKey.isEmpty() && isHexKey(String(key))) {
+        s_cfgKey = key;
+        s_cfgKey.toLowerCase();
+        if (!configManager.secure.put(CFG_KEY_NAME, s_cfgKey.c_str())) {
+            Logger::warn("Could not store the configuration signing key", TAG);
+        }
+        Logger::info("Portal may now change the clock settings (signing key received)", TAG);
+        followUp = true;
+    }
+    if (res["config_set"].is<JsonObjectConst>() && applyRemoteConfig(res["config_set"].as<JsonVariantConst>())) {
+        followUp = true;
+    }
+    return followUp;
+}
+
+/** a successful check-in: take over intervals, acknowledged log lines and the portal's requests */
+auto acceptResponse(const Batch& batch, const String& body) -> bool {
+    if (batch.withConfig) {
+        s_configHash = batch.configHash;
+        s_configSent = true;
+    }
+    JsonDocument res;
+    if (deserializeJson(res, body)) {
+        s_sentSeq = batch.endSeq;
+        return false;
+    }
+    s_intervalS = clampInterval(res["interval_s"] | 0U, DEFAULT_INTERVAL_S);
+    s_logIntervalS = clampInterval(res["log_interval_s"] | 0U, DEFAULT_LOG_INTERVAL_S);
+    uint32_t acked = batch.endSeq;
+    if (res["ack_seq"].is<uint32_t>()) {
+        const uint32_t ack = res["ack_seq"];
+        if (ack >= batch.firstSeq && ack <= batch.endSeq) {
+            acked = ack;
+        }
+    }
+    s_sentSeq = acked;
+    return handleResponse(res);
+}
+
 void scheduleFailure(uint32_t now) {
     s_backoffS = s_backoffS == 0 ? MIN_BACKOFF_S : std::min(MAX_BACKOFF_S, s_backoffS * 2);
     s_nextMs = now + s_backoffS * MS_PER_S;
@@ -477,29 +636,13 @@ void checkIn() {
     s_haveResult = true;
 
     if (ok && status >= HTTP_OK_MIN && status <= HTTP_OK_MAX) {
-        JsonDocument res;
-        uint32_t acked = batch.endSeq;
-        if (!deserializeJson(res, body)) {
-            s_intervalS = clampInterval(res["interval_s"] | 0U, DEFAULT_INTERVAL_S);
-            s_logIntervalS = clampInterval(res["log_interval_s"] | 0U, DEFAULT_LOG_INTERVAL_S);
-            if (res["ack_seq"].is<uint32_t>()) {
-                const uint32_t ack = res["ack_seq"];
-                if (ack >= batch.firstSeq && ack <= batch.endSeq) {
-                    acked = ack;
-                }
-            }
-        }
-        s_sentSeq = acked;
-        if (batch.withConfig) {
-            s_configHash = batch.configHash;
-            s_configSent = true;
-        }
+        const bool followUp = acceptResponse(batch, body);
         s_lastOk = true;
         s_lastOkMs = now;
         s_lastError = "";
         s_okCount++;
         s_backoffS = 0;
-        s_nextMs = now + s_intervalS * MS_PER_S;
+        s_nextMs = followUp ? static_cast<uint32_t>(millis()) + FOLLOW_UP_DELAY_MS : now + s_intervalS * MS_PER_S;
         if (!wasOk) {
             Logger::info((String("Reporting to ") + url.host + " (" + String(s_lastDurationMs) + " ms, heap " +
                           String(s_tlsHeap) + ")")
@@ -527,6 +670,7 @@ void begin() {
     snprintf(s_id, sizeof s_id, "gc-%06x", ESP.getChipId());  // NOLINT(readability-static-accessed-through-instance)
     snprintf(s_boot, sizeof s_boot, "%08x", ESP.random());    // NOLINT(readability-static-accessed-through-instance)
     loadOrCreateKey();
+    loadConfigKey();
     s_nextMs = millis() + FIRST_DELAY_MS;
     s_started = true;
     if (!configManager.callhome_url.empty()) {
@@ -600,9 +744,21 @@ void fillStatus(JsonDocument& doc) {
     doc["interval_s"] = s_intervalS;
     doc["log_interval_s"] = s_logIntervalS;
     doc["pending_lines"] = Logger::getTotalCount() - s_sentSeq;
+    doc["remote_config_key"] = !s_cfgKey.isEmpty();
+    doc["remote_config_rev"] = std::max(s_remoteRev, configManager.remote_config_rev);
+    doc["remote_config_result"] = s_remoteResult;
 }
 
 auto deviceId() -> const char* { return s_id; }
+
+void forgetConfigKey() {
+    if (!s_cfgKey.isEmpty() || configManager.secure.has(CFG_KEY_NAME)) {
+        configManager.secure.remove(CFG_KEY_NAME);
+        Logger::info("Configuration signing key removed (portal changed)", TAG);
+    }
+    s_cfgKey = "";
+    s_remoteResult = "";
+}
 
 }  // namespace callhome
 

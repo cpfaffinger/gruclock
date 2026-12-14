@@ -20,6 +20,7 @@
 #ifndef API_H
 #define API_H
 
+#include <ArduinoJson.h>
 #include "web/Webserver.h"
 
 void setCorsHeaders(Webserver* webserver);
@@ -29,6 +30,10 @@ void registerApiEndpoints(Webserver* webserver);
 auto requireBearerToken(Webserver* webserver) -> bool;  // 401 + false if protection is on and token is wrong
 auto bearerTokenMatches(Webserver* webserver) -> bool;  // token header matches (ignores the on/off switch)
 void registerGruClockApi(Webserver* webserver);
+// Validate and apply a partial clock configuration (the fields of POST /api/v1/clock/config) and save it. Nothing is
+// applied when a field is invalid. Returns 200, 400 (invalid, message in error) or 500 (saving failed). A remoteRev
+// other than 0 is stored with it (revision of a change sent by the call-home portal, see CallHome.h).
+auto applyClockConfig(JsonVariantConst in, String& error, uint32_t remoteRev = 0) -> int;
 void handleOtaUpload(Webserver* webserver, int mode);
 void handleOtaFinished(Webserver* webserver);
 void handleReboot(Webserver* webserver);

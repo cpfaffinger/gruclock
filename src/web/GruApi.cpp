@@ -12,6 +12,9 @@
  *  POST /api/v1/auth              {"enabled":bool}; enabling needs a set token sent as Bearer header
  *  GET  /api/v1/callhome          call-home status (portal URL, device id, last result)
  *  POST /api/v1/callhome          {"url":"https://..."} set the portal URL, "" switches call-home off
+ *
+ * applyClockConfig() (Api.h) is shared with call-home: the portal can change the clock settings, never Wi-Fi, the
+ * API token or the portal URL.
  */
 
 // GruClock: display layout coordinates, bit masks, RGB565 values and ArduinoJson key access are clearer
@@ -136,13 +139,12 @@ void handleClockConfigGet(Webserver* ws) {
     sendJson(ws, HTTP_OK, doc);
 }
 
-void handleClockConfigSet(Webserver* ws) {
-    if (!requireBearerToken(ws)) {
-        return;
-    }
-    JsonDocument in;
-    if (!parseBody(ws, in)) {
-        return;
+}  // namespace
+
+auto applyClockConfig(JsonVariantConst in, String& error, uint32_t remoteRev) -> int {
+    if (!in.is<JsonObjectConst>()) {
+        error = "expected a JSON object";
+        return HTTP_BAD_REQUEST;
     }
 
     // validate everything first, apply only if all fields are valid
@@ -166,56 +168,56 @@ void handleClockConfigSet(Webserver* ws) {
     if (!in["timezone"].isNull()) {
         const char* v = in["timezone"] | "";
         if (strlen(v) == 0 || strlen(v) > MAX_TZ_LEN || !isPosixTz(v)) {
-            sendError(ws, HTTP_BAD_REQUEST, "timezone: invalid POSIX TZ string");
-            return;
+            error = "timezone: invalid POSIX TZ string";
+            return HTTP_BAD_REQUEST;
         }
         tzPosix = v;
     }
     if (!in["tz_name"].isNull()) {
         const char* v = in["tz_name"] | "";
         if (strlen(v) > MAX_TZ_NAME_LEN || hasControlChars(v)) {
-            sendError(ws, HTTP_BAD_REQUEST, "tz_name: invalid");
-            return;
+            error = "tz_name: invalid";
+            return HTTP_BAD_REQUEST;
         }
         tzName = v;
     }
     if (!in["ntp_server"].isNull()) {
         const char* v = in["ntp_server"] | "";
         if (strlen(v) == 0 || strlen(v) > MAX_NTP_LEN || !isHostname(v)) {
-            sendError(ws, HTTP_BAD_REQUEST, "ntp_server: invalid host name");
-            return;
+            error = "ntp_server: invalid host name";
+            return HTTP_BAD_REQUEST;
         }
         ntp1 = v;
     }
     if (!in["ntp_server2"].isNull()) {
         const char* v = in["ntp_server2"] | "";
         if (strlen(v) > MAX_NTP_LEN || !isHostname(v)) {
-            sendError(ws, HTTP_BAD_REQUEST, "ntp_server2: invalid host name");
-            return;
+            error = "ntp_server2: invalid host name";
+            return HTTP_BAD_REQUEST;
         }
         ntp2 = v;
     }
     if (!in["page_seconds"].isNull()) {
         if (!in["page_seconds"].is<int>()) {
-            sendError(ws, HTTP_BAD_REQUEST, "page_seconds: must be a number");
-            return;
+            error = "page_seconds: must be a number";
+            return HTTP_BAD_REQUEST;
         }
         const int v = in["page_seconds"];
         if (v < MIN_PAGE_SECONDS || v > MAX_PAGE_SECONDS) {
-            sendError(ws, HTTP_BAD_REQUEST, "page_seconds: 3..3600");
-            return;
+            error = "page_seconds: 3..3600";
+            return HTTP_BAD_REQUEST;
         }
         pageSeconds = static_cast<uint16_t>(v);
     }
     if (!in["pages"].isNull()) {
         if (!in["pages"].is<int>()) {
-            sendError(ws, HTTP_BAD_REQUEST, "pages: must be a bit mask 1..7");
-            return;
+            error = "pages: must be a bit mask 1..7";
+            return HTTP_BAD_REQUEST;
         }
         const int v = in["pages"];
         if (v < 1 || v > ALL_PAGES_MASK) {
-            sendError(ws, HTTP_BAD_REQUEST, "pages: at least one page must be enabled (1..7)");
-            return;
+            error = "pages: at least one page must be enabled (1..7)";
+            return HTTP_BAD_REQUEST;
         }
         pages = static_cast<uint8_t>(v);
     }
@@ -223,30 +225,30 @@ void handleClockConfigSet(Webserver* ws) {
         const char* v = in["countdown_target"] | "";
         timemath::LocalDateTime dt;
         if (strlen(v) != 0 && !timemath::parseLocalDateTime(v, dt)) {
-            sendError(ws, HTTP_BAD_REQUEST, "countdown_target: expected YYYY-MM-DDTHH:MM (2000..2199) or empty");
-            return;
+            error = "countdown_target: expected YYYY-MM-DDTHH:MM (2000..2199) or empty";
+            return HTTP_BAD_REQUEST;
         }
         target = v;
     }
     if (!in["countdown_title"].isNull()) {
         const char* v = in["countdown_title"] | "";
         if (strlen(v) > MAX_TITLE_LEN || hasControlChars(v)) {
-            sendError(ws, HTTP_BAD_REQUEST, "countdown_title: max 24 bytes, no control characters");
-            return;
+            error = "countdown_title: max 24 bytes, no control characters";
+            return HTTP_BAD_REQUEST;
         }
         title = v;
     }
 
     if (!in["page_durations"].isNull()) {
-        if (!in["page_durations"].is<JsonArray>() || in["page_durations"].as<JsonArray>().size() != PAGE_COUNT) {
-            sendError(ws, HTTP_BAD_REQUEST, "page_durations: array of 3 numbers (clock, date, countdown)");
-            return;
+        if (!in["page_durations"].is<JsonArrayConst>() || in["page_durations"].as<JsonArrayConst>().size() != PAGE_COUNT) {
+            error = "page_durations: array of 3 numbers (clock, date, countdown)";
+            return HTTP_BAD_REQUEST;
         }
         size_t idx = 0;
-        for (JsonVariant value : in["page_durations"].as<JsonArray>()) {
+        for (JsonVariantConst value : in["page_durations"].as<JsonArrayConst>()) {
             if (!value.is<int>() || value.as<int>() < MIN_PAGE_SECONDS || value.as<int>() > MAX_PAGE_SECONDS) {
-                sendError(ws, HTTP_BAD_REQUEST, "page_durations: each 3..3600 seconds");
-                return;
+                error = "page_durations: each 3..3600 seconds";
+                return HTTP_BAD_REQUEST;
             }
             durations[idx++] = static_cast<uint16_t>(value.as<int>());
         }
@@ -257,22 +259,22 @@ void handleClockConfigSet(Webserver* ws) {
     }
     if (!in["clock_show_seconds"].isNull()) {
         if (!in["clock_show_seconds"].is<bool>()) {
-            sendError(ws, HTTP_BAD_REQUEST, "clock_show_seconds: true or false");
-            return;
+            error = "clock_show_seconds: true or false";
+            return HTTP_BAD_REQUEST;
         }
         showSeconds = in["clock_show_seconds"];
     }
     if (!in["clock_blink_colon"].isNull()) {
         if (!in["clock_blink_colon"].is<bool>()) {
-            sendError(ws, HTTP_BAD_REQUEST, "clock_blink_colon: true or false");
-            return;
+            error = "clock_blink_colon: true or false";
+            return HTTP_BAD_REQUEST;
         }
         blinkColon = in["clock_blink_colon"];
     }
     if (!in["clock_seconds_bar"].isNull()) {
         if (!in["clock_seconds_bar"].is<bool>()) {
-            sendError(ws, HTTP_BAD_REQUEST, "clock_seconds_bar: true or false");
-            return;
+            error = "clock_seconds_bar: true or false";
+            return HTTP_BAD_REQUEST;
         }
         secondsBar = in["clock_seconds_bar"];
     }
@@ -280,23 +282,23 @@ void handleClockConfigSet(Webserver* ws) {
         const int v = in["color_rotate_seconds"] | -1;
         if (!in["color_rotate_seconds"].is<int>() || v < colormath::MIN_ROTATE_SECONDS ||
             v > colormath::MAX_ROTATE_SECONDS) {
-            sendError(ws, HTTP_BAD_REQUEST, "color_rotate_seconds: 2..3600");
-            return;
+            error = "color_rotate_seconds: 2..3600";
+            return HTTP_BAD_REQUEST;
         }
         rotateSeconds = static_cast<uint16_t>(v);
     }
     if (!in["colors"].isNull()) {
-        if (!in["colors"].is<JsonArray>() || in["colors"].as<JsonArray>().size() != PAGE_COUNT) {
-            sendError(ws, HTTP_BAD_REQUEST, "colors: array of 3 {mode, color} (clock, date, countdown)");
-            return;
+        if (!in["colors"].is<JsonArrayConst>() || in["colors"].as<JsonArrayConst>().size() != PAGE_COUNT) {
+            error = "colors: array of 3 {mode, color} (clock, date, countdown)";
+            return HTTP_BAD_REQUEST;
         }
         size_t idx = 0;
-        for (JsonVariant entry : in["colors"].as<JsonArray>()) {
+        for (JsonVariantConst entry : in["colors"].as<JsonArrayConst>()) {
             const int mode = entry["mode"] | -1;
             uint32_t rgb = 0;
             if (!entry["mode"].is<int>() || mode < 0 || mode > 2 || !colormath::parseHexColor(entry["color"] | "", rgb)) {
-                sendError(ws, HTTP_BAD_REQUEST, "colors: mode 0 (fixed), 1 (seconds), 2 (rotate) and color #RRGGBB");
-                return;
+                error = "colors: mode 0 (fixed), 1 (seconds), 2 (rotate) and color #RRGGBB";
+                return HTTP_BAD_REQUEST;
             }
             styles[idx].mode = static_cast<uint8_t>(mode);
             styles[idx].color = rgb;
@@ -322,14 +324,38 @@ void handleClockConfigSet(Webserver* ws) {
     configManager.color_rotate_seconds = rotateSeconds;
     memcpy(configManager.page_styles, styles, sizeof styles);
 
+    const uint32_t previousRev = configManager.remote_config_rev;
+    if (remoteRev != 0) {
+        configManager.remote_config_rev = remoteRev;
+    }
     if (!configManager.save()) {
-        sendError(ws, HTTP_INTERNAL_ERROR, "Failed to save config");
-        return;
+        configManager.remote_config_rev = previousRev;
+        error = "Failed to save config";
+        return HTTP_INTERNAL_ERROR;
     }
     if (timeChanged && ntpClient != nullptr) {
         ntpClient->applyConfig();  // sets TZ before the countdown target is converted below
     }
     ClockPages::onConfigChanged();
+    return HTTP_OK;
+}
+
+namespace {
+
+void handleClockConfigSet(Webserver* ws) {
+    if (!requireBearerToken(ws)) {
+        return;
+    }
+    JsonDocument in;
+    if (!parseBody(ws, in)) {
+        return;
+    }
+    String error;
+    const int status = applyClockConfig(in.as<JsonVariantConst>(), error);
+    if (status != HTTP_OK) {
+        sendError(ws, status, error);
+        return;
+    }
     Logger::info("Clock configuration updated", "GruApi");
 
     JsonDocument doc;
@@ -576,6 +602,9 @@ void handleCallHomeSet(Webserver* ws) {
         configManager.callhome_url = previous;
         sendError(ws, HTTP_INTERNAL_ERROR, "Failed to save config");
         return;
+    }
+    if (previous != configManager.callhome_url) {
+        callhome::forgetConfigKey();  // a new portal must not use the signing key of the previous one
     }
     Logger::info(url.length() > 0 ? (String("Call-home URL set to ") + url).c_str() : "Call-home switched off",
                  "GruApi");

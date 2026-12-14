@@ -128,6 +128,9 @@ static auto loadClockSettings(JsonDocument& doc, ConfigManager& cfg) -> void {
     if (doc["api_auth"].is<bool>()) {
         cfg.api_auth_enabled = doc["api_auth"];
     }
+    if (doc["remote_rev"].is<uint32_t>()) {
+        cfg.remote_config_rev = doc["remote_rev"];
+    }
     if (doc["pages"].is<int>()) {
         const int mask = doc["pages"];
         if ((mask & ALL_PAGES_MASK) != 0) {
@@ -462,6 +465,7 @@ auto ConfigManager::save() -> bool {
     doc["countdown_title"] = countdown_title.c_str();
     doc["callhome_url"] = callhome_url.c_str();
     doc["api_auth"] = api_auth_enabled;
+    doc["remote_rev"] = remote_config_rev;
 
     if (serializeJson(doc, file) == 0) {
         Logger::error("Failed to write config file", "ConfigManager");
